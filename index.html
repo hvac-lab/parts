@@ -300,7 +300,7 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
   .dv-head { grid-template-columns: 1fr; }
   .unit { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 8px; }
   /* phones (2026-11-28, Russ): less above and below the drawing, and a finger on the drawing scrolls the page */
-  .stage { height: min(44vh, 420px); touch-action: pan-y; }
+  .stage { height: min(44vh, 420px); }
   .dv-head { padding: 6px 12px; gap: 3px; }
   .dv-title h1 { font-size: 20px; }
   .dv-sub, .dv-title .meta, .unit .ud { display: none; }
@@ -764,16 +764,12 @@ function bindStage() {
     var prev = pts[e.pointerId]; pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     var ids = Object.keys(pts);
     if (ids.length === 2) {
-      /* two fingers: pinch zooms and the pair's midpoint pans (on a phone one finger scrolls the page) */
       var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y), r = stage.getBoundingClientRect();
-      var oth = String(ids[0]) === String(e.pointerId) ? b : a, mx0 = (prev.x + oth.x) / 2, my0 = (prev.y + oth.y) / 2;
       if (pinch0) zoomAt((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, d / pinch0, false);
-      Z.x += (a.x + b.x) / 2 - mx0; Z.y += (a.y + b.y) / 2 - my0; clamp(); apply();
       pinch0 = d; return;
     }
     if (!down) return;
     var dx = e.clientX - down.x, dy = e.clientY - down.y;
-    if (e.pointerType === 'touch' && narrow()) dy = 0; /* up/down with one finger scrolls the page on a phone */
     if (!down.moved && Math.hypot(dx, dy) > 5) { down.moved = true; dragging = true; stage.classList.add('drag'); hideTip(); try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
     if (down.moved) { Z.x = down.zx + dx; Z.y = down.zy + dy; clamp(); apply(); }
   });
