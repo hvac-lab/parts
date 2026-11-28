@@ -176,7 +176,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, transparent); }
 .hs:hover .lead, .hs:focus-visible .lead, .hs.hov .lead { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
 .hs:hover .tip, .hs:focus-visible .tip, .hs.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
-.hs.on .bal { stroke: var(--hl); stroke-width: 3.5; fill: color-mix(in srgb, var(--hl) 30%, transparent); }
+.hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 .hs.on .lead { stroke: var(--hl); stroke-width: 3; }
 .hs.on .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes pulse { 50% { transform: scale(1.18); } }
@@ -313,7 +313,7 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet.anim, .drawer, .card { transition: none; }
-  .hs.on .tip, .cartbtn.bump { animation: none; }
+  .hs.on .tip, .hs.on .bal, .cartbtn.bump { animation: none; }
 }
 </style>
 </head>
@@ -584,7 +584,6 @@ function renderDiagram(dg) {
     '<div class="sheet" id="sheet"><img src="' + esc(dg.img) + '" width="' + dg.w + '" height="' + dg.h + '" alt="Exploded parts diagram: ' + esc(dg.title) + '" draggable="false"></div>' +
     (up ? '<button type="button" class="upbtn" data-open="' + esc(up) + '" data-mode="up"><span aria-hidden="true">↑</span> Back out to ' + esc(shortName(up)) + '</button>' : '') +
     '<div class="tools"><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zout" aria-label="Zoom out">−</button><button type="button" class="fit" id="zfit" aria-label="Fit diagram to view">FIT</button></div>' +
-    '<div class="hint"><span>Scroll to zoom, drag to pan</span>' + (kids.length ? '<span><i class="dot">+</i> opens a sub-assembly diagram (double-click)</span>' : '') + '</div>' +
     '</div><aside class="ledger"><div class="sel" id="sel"></div>' +
     '<div class="list" id="list"></div></aside></div></section>';
   main.innerHTML = html; main.scrollTop = 0;
@@ -809,7 +808,13 @@ function select(i, pan) {
       var list = $('#list'), lr = list.getBoundingClientRect(), rr = row.getBoundingClientRect();
       if (list.scrollHeight > list.clientHeight && (rr.top < lr.top || rr.bottom > lr.bottom)) list.scrollTop += rr.top - lr.top - 40;
     }
-    if (pan) reveal(i);
+    if (pan) {
+      reveal(i);
+      if (window.matchMedia('(max-width: 980px)').matches) {
+        var sr = stage.getBoundingClientRect();
+        if (sr.top < 0 || sr.bottom > window.innerHeight) stage.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      }
+    }
   } else veil.classList.remove('show');
   renderSel();
 }
@@ -826,8 +831,7 @@ function renderSel() {
   var el = $('#sel'); if (!el) return;
   if (selIdx < 0) {
     el.className = 'sel';
-    el.innerHTML = '<div class="empty"><b>Pick a part</b>Click a ' + (cur.keyless ? 'part-number label' : 'numbered balloon') + ' on the diagram, the part it points to, or a row below.</div>' +
-      (cur.note ? '<div class="note">' + esc(cur.note) + '</div>' : '');
+    el.innerHTML = (cur.note ? '<div class="note">' + esc(cur.note) + '</div>' : '');
     return;
   }
   var i = selIdx, it = cur.items[i], j = Math.min(optSel[i] || 0, it.parts.length - 1), p = it.parts[j], pr = priceOf(p), n = it.parts.length;
@@ -874,7 +878,7 @@ function partRow(it, i, p, j, first) {
 }
 function buildList(dg) {
   var list = $('#list');
-  var html = '<h3>Parts in this diagram <span>' + (dg.keyless ? 'by part number' : 'by item number') + '</span></h3>';
+  var html = '';
   dg.items.forEach(function (it, i) {
     var n = it.parts.length;
     html += '<div class="item" data-i="' + i + '">' + partRow(it, i, it.parts[0], 0, true);
