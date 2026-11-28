@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parts Finder · Admin</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #eceeea; --panel: #ffffff; --panel-2: #f5f6f3; --ink: #17221d; --muted: #5b6a62; --line: #d3d9d3;
+  --brand: #1b4533; --on-brand: #eef4ef; --accent: #e2570a; --accent-soft: #fdeee3; --on-accent: #ffffff;
+  --good: #1a7a48; --warn: #8a5a00; --warn-soft: #fbf1d9; --bad: #a02020;
+  --shadow: 0 1px 2px rgba(23, 34, 29, .08), 0 6px 18px rgba(23, 34, 29, .07);
+  --font-display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --r: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1613; --panel: #18211d; --panel-2: #1e2924; --ink: #e5ece7; --muted: #9baba3; --line: #2d3a34;
+    --brand: #0b110e; --on-brand: #e5ece7; --accent: #ff7b33; --accent-soft: #3a2314; --on-accent: #1a0d04;
+    --good: #4cc38a; --warn: #e8b84a; --warn-soft: #33290f; --bad: #ff8a8a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 22px rgba(0, 0, 0, .35); color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bar { background: var(--brand); color: var(--on-brand); display: flex; align-items: center; gap: 14px; padding: 8px 16px; flex-wrap: wrap; }
+.logo { display: flex; align-items: baseline; gap: 10px; text-decoration: none; }
+.logo b { font-family: var(--font-display); font-weight: 700; font-size: 24px; letter-spacing: .04em; text-transform: uppercase; line-height: 1; }
+.logo span { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 3px; padding: 1px 5px; opacity: .8; }
+.bar .nav { display: flex; gap: 2px; }
+.bar .nav a { text-decoration: none; padding: 6px 10px; border-radius: 6px; font-weight: 500; opacity: .82; }
+.bar .nav a:hover { opacity: 1; background: rgba(255, 255, 255, .12); }
+.bar .me { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; opacity: .9; }
+.bar .me button { background: none; border: 1px solid currentColor; color: inherit; border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+main { max-width: 860px; margin: 0 auto; padding: 22px 20px 48px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px 20px; box-shadow: var(--shadow); }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(30px, 4vw, 42px); text-transform: uppercase; margin: 0 0 6px; line-height: 1; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 24px; text-transform: uppercase; letter-spacing: .03em; margin: 0 0 10px; }
+h3 { font-family: var(--font-display); font-weight: 600; font-size: 17px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 8px; }
+.hint { color: var(--muted); font-size: 13.5px; }
+.center { text-align: center; padding: 40px 0; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 12px; font-weight: 600; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.pri { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn.pri:hover { filter: brightness(1.07); color: var(--on-accent); }
+.btn.sm { padding: 4px 9px; font-size: 13px; }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .5; cursor: default; }
+.google { display: inline-flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 18px; font-size: 16px; font-weight: 600; box-shadow: var(--shadow); }
+.google svg { width: 20px; height: 20px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-family: var(--font-display); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; color: var(--muted); font-size: 14px; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer; user-select: none; }
+th.on { color: var(--ink); }
+td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+td.ctr, th.ctr { text-align: center; }
+td.nowrap { white-space: nowrap; }
+.uname { font-weight: 600; }
+.umail { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.uact { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+input[type=text] { border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; background: var(--panel); min-width: 0; }
+.uaddf { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.uaddf input[type=text] { flex: 1 1 200px; }
+.note { margin: 0 0 8px; }
+.note.ok { color: var(--good); }
+.note.bad { color: var(--bad); }
+.key { margin-top: 14px; }
+@media (max-width: 640px) { main { padding: 14px 12px 40px; } .card { padding: 14px; } td, th { padding: 7px 6px; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="logo" href="./"><b>Parts Finder</b><span>Admin</span></a>
+  <nav class="nav"><a href="./">Back to the parts page</a></nav>
+  <div class="me" id="me" style="display:none"><span id="who"></span><button id="signout" type="button">Sign out</button></div>
+</header>
+<main id="main"><p class="hint center">Loading…</p></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+(function () {
+'use strict';
+// Admin page for parts.morrisnorth.org (Russ, 2026-11-27): the same design as the stream and HVAC Admin tabs.
+// Google sign-in through the shared Supabase project; the allow list parts_allowed_users decides who may see this
+// page, and an admin on it may add, rename or remove people (RPCs parts_admin_add_user / parts_admin_remove_user,
+// supabase\parts_admin.sql). The parts page itself stays public.
+var $ = function (s, el) { return (el || document).querySelector(s); };
+function el(tag, attrs) {
+  var e = document.createElement(tag);
+  if (attrs) for (var k in attrs) { if (k === 'onclick' || k === 'onchange' || k === 'onkeydown') e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (c == null) continue; e.append(c); }
+  return e;
+}
+function screen() { var m = $('#main'); m.replaceChildren(); for (var i = 0; i < arguments.length; i++) if (arguments[i] != null) m.append(arguments[i]); }
+var state = { sb: null, user: null, admin: false, users: null, note: '', sort: { key: 'name', dir: 1 } };
+var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+async function rpc(fn, args) {
+  var r = await state.sb.rpc(fn, args);
+  if (r.error) throw new Error(r.error.message);
+  return r.data;
+}
+async function loadUsers() {
+  var r = await state.sb.from('parts_allowed_users').select('*').order('added_at');
+  if (r.error) throw new Error(r.error.message);
+  state.users = r.data || [];
+  return state.users;
+}
+function fmtDay(s) { if (!s) return ''; var d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
+
+// ---------------------------------------------------------------- the list
+function renderAdmin() {
+  var box = el('section', { class: 'card', id: 'adminList' });
+  if (state.users) drawAdmin(box, state.users, state.note); else box.append(el('h2', {}, 'Who may sign in'), 'Loading…');
+  screen(box);
+  refreshAdmin(state.note);
+}
+async function refreshAdmin(note) {
+  state.note = note || '';
+  try { var rows = await loadUsers(); var box = $('#adminList'); if (box) drawAdmin(box, rows, state.note); }
+  catch (e) { var b2 = $('#adminList'); if (b2) b2.replaceChildren(el('h2', {}, 'Who may sign in'), el('p', { class: 'note bad' }, 'Could not load the list: ' + (e.message || e))); }
+}
+function drawAdmin(box, rows, note) {
+  var me = String(state.user && state.user.email || '').toLowerCase();
+  var nameOf = function (u) { return (u.note || u.email).toLowerCase(); };
+  var cols = [
+    { key: 'name', label: 'Name', val: nameOf },
+    { key: 'admin', label: 'Admin', val: function (u) { return u.is_admin ? 1 : 0; }, cls: 'ctr', tip: 'May see this page and add, rename or remove people' },
+    { key: 'added', label: 'Added', val: function (u) { return String(u.added_at || ''); }, tip: 'When the person was put on the list' },
+    { key: 'act', label: '', val: nameOf }
+  ];
+  var sorted = rows.slice().sort(function (a, b) {
+    var c = cols.filter(function (x) { return x.key === state.sort.key; })[0] || cols[0];
+    var va = c.val(a), vb = c.val(b);
+    var r = va < vb ? -1 : va > vb ? 1 : 0;
+    return (r || (nameOf(a) < nameOf(b) ? -1 : 1)) * state.sort.dir;
+  });
+  var thead = el('tr', {});
+  cols.forEach(function (c) {
+    var th = el('th', { class: (c.cls || '') + (state.sort.key === c.key ? ' on' : ''), title: (c.tip ? c.tip + '. ' : '') + 'Click to sort' },
+      c.label + (state.sort.key === c.key && c.label ? (state.sort.dir > 0 ? ' ▲' : ' ▼') : ''));
+    th.onclick = function () { if (!c.label) return; if (state.sort.key === c.key) state.sort.dir = -state.sort.dir; else state.sort = { key: c.key, dir: 1 }; drawAdmin(box, rows, note); };
+    thead.append(th);
+  });
+  var tbody = el('tbody', {});
+  sorted.forEach(function (u) {
+    var self = u.email.toLowerCase() === me;
+    var who = el('div', {}, el('div', { class: 'uname' }, u.note || u.email, self ? el('span', { class: 'hint' }, ' (you)') : null), u.note ? el('div', { class: 'umail' }, u.email) : null);
+    var adminBox = el('input', { type: 'checkbox', title: self ? 'You cannot take admin away from yourself' : 'Admin for ' + (u.note || u.email) });
+    adminBox.checked = !!u.is_admin;
+    if (self || !state.admin) adminBox.disabled = true;
+    adminBox.onchange = async function () {
+      adminBox.disabled = true;
+      try { await rpc('parts_admin_add_user', { p_email: u.email, p_note: u.note || null, p_admin: adminBox.checked }); refreshAdmin((u.note || u.email) + ': admin ' + (adminBox.checked ? 'on' : 'off') + '.'); }
+      catch (e) { refreshAdmin('Could not save: ' + (e.message || e)); }
+    };
+    var act = el('div', { class: 'uact' });
+    if (state.admin) {
+      var edit = el('button', { class: 'btn sm', type: 'button', title: 'Change the name' }, 'Edit name');
+      var rm = el('button', { class: 'btn sm danger', type: 'button', title: self ? 'You cannot remove yourself' : 'Remove ' + u.email }, 'Remove');
+      if (self) rm.disabled = true;
+      rm.onclick = function () {
+        var yes = el('button', { class: 'btn sm danger', type: 'button', onclick: async function () { yes.disabled = true;
+          try { await rpc('parts_admin_remove_user', { p_email: u.email }); refreshAdmin(u.email + ' removed.'); } catch (e) { refreshAdmin('Could not remove: ' + (e.message || e)); } } }, 'Really remove?');
+        act.replaceChildren(yes, el('button', { class: 'btn sm', type: 'button', onclick: function () { act.replaceChildren(edit, rm); } }, 'Cancel'));
+      };
+      edit.onclick = function () {
+        var nameIn = el('input', { type: 'text', value: u.note || '', placeholder: 'name', style: 'width:180px;max-width:100%' });
+        var save = el('button', { class: 'btn sm pri', type: 'button', onclick: async function () { save.disabled = true;
+          try { await rpc('parts_admin_add_user', { p_email: u.email, p_note: nameIn.value.trim() || null, p_admin: !!u.is_admin }); refreshAdmin(u.email + ' updated.'); }
+          catch (e) { refreshAdmin('Could not save: ' + (e.message || e)); } } }, 'Save');
+        var cancel = el('button', { class: 'btn sm', type: 'button', onclick: function () { refreshAdmin(); } }, 'Cancel');
+        nameIn.onkeydown = function (e) { if (e.key === 'Enter') save.click(); if (e.key === 'Escape') cancel.click(); };
+        who.replaceChildren(nameIn, el('div', { class: 'umail' }, u.email)); act.replaceChildren(save, cancel); nameIn.focus();
+      };
+      act.append(edit, rm);
+    }
+    tbody.append(el('tr', {}, el('td', {}, who), el('td', { class: 'ctr' }, adminBox), el('td', { class: 'nowrap' }, fmtDay(u.added_at)), el('td', {}, act)));
+  });
+  box.replaceChildren(el('h2', {}, 'Who may sign in · ' + rows.length),
+    note ? el('p', { class: 'note ' + (/^Could not/.test(note) ? 'bad' : 'ok') }, note) : null,
+    el('table', {}, el('thead', {}, thead), tbody));
+  if (state.admin) {
+    var email = el('input', { type: 'text', placeholder: 'email address (Google account)', autocomplete: 'off' });
+    var name = el('input', { type: 'text', placeholder: 'name', autocomplete: 'off' });
+    var adminNew = el('input', { type: 'checkbox' });
+    var msg = el('span', { class: 'hint' });
+    var add = el('button', { class: 'btn pri', type: 'button', onclick: async function () {
+      var addr = email.value.trim().toLowerCase();
+      if (!EMAIL_RE.test(addr)) { msg.textContent = 'That does not look like an email address.'; return; }
+      add.disabled = true; msg.textContent = 'Adding…';
+      try { await rpc('parts_admin_add_user', { p_email: addr, p_note: name.value.trim() || null, p_admin: adminNew.checked }); refreshAdmin(addr + ' added.'); }
+      catch (e) { add.disabled = false; msg.textContent = 'Could not add: ' + (e.message || e); }
+    } }, 'Add');
+    email.onkeydown = function (e) { if (e.key === 'Enter') add.click(); };
+    box.append(el('h3', {}, 'Add a person'),
+      el('div', { class: 'uaddf' }, email, name),
+      el('div', { class: 'uaddf' }, el('label', {}, adminNew, ' Admin (may add others)')),
+      el('div', { class: 'uaddf' }, add, msg));
+  }
+  box.append(el('div', { class: 'key hint' },
+    el('div', {}, el('b', {}, 'Admin'), ' = may open this page and add, rename or remove people. Everyone on the list signs in with the Google account of that email address.'),
+    el('div', {}, state.admin ? 'A box saves as soon as it is clicked.' : 'Only an admin can change the list.')));
+}
+
+// ---------------------------------------------------------------- sign-in (same as the stream page)
+function googleG() {
+  var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 48 48');
+  s.innerHTML = '<path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.7c-.5 2.9-2.2 5.4-4.7 7.1l7.6 5.9c4.4-4.1 6.9-10.1 6.9-17z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.3 0 11.7-2.1 15.6-5.7l-7.6-5.9c-2.1 1.4-4.8 2.3-8 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/>';
+  return s;
+}
+function showLogin(note) {
+  var msg = el('p', { class: 'hint' }, note || '');
+  var gbtn = el('button', { class: 'google', type: 'button', onclick: async function () {
+    gbtn.disabled = true; msg.textContent = 'Opening Google…';
+    var r = await state.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+    if (r.error) { gbtn.disabled = false; msg.textContent = 'Google sign-in failed: ' + r.error.message; }
+  } }, googleG(), 'Sign in with Google');
+  screen(el('div', { class: 'card center' }, el('h1', {}, 'Parts Finder admin'),
+    el('p', {}, 'Who may sign in to this admin page.'),
+    el('p', {}, gbtn), msg,
+    el('p', { class: 'hint' }, 'Only people on the list can see anything. Ask Russ to be added.')));
+}
+function showNotAllowed(email) {
+  screen(el('div', { class: 'card center' }, el('h1', {}, 'Not on the list'),
+    el('p', {}, email + ' is signed in but not allowed to view this page. Ask Russ to add it.'),
+    el('button', { class: 'btn', type: 'button', onclick: function () { state.sb.auth.signOut(); } }, 'Sign out')));
+}
+
+// ---------------------------------------------------------------- start
+async function boot() {
+  var cfg = window.PARTS_CONFIG;
+  if (!cfg || !window.supabase) { screen(el('div', { class: 'card center' }, el('h1', {}, 'Configuration missing'), el('p', {}, 'config.js or the Supabase library did not load.'))); return; }
+  state.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  $('#signout').onclick = function () { state.sb.auth.signOut(); };
+  var onSession = async function (session) {
+    state.user = session && session.user || null;
+    $('#me').style.display = state.user ? '' : 'none';
+    $('#who').textContent = state.user ? (state.user.email || '') : '';
+    if (!state.user) { state.users = null; showLogin(); return; }
+    var me = String(state.user.email || '').toLowerCase();
+    var r = await state.sb.from('parts_allowed_users').select('*');
+    var mine = !r.error && (r.data || []).filter(function (x) { return String(x.email).toLowerCase() === me; })[0];
+    if (!mine) { showNotAllowed(state.user.email); return; }
+    state.admin = !!mine.is_admin;
+    renderAdmin();
+  };
+  var hash = location.hash || '';
+  if (/error=/.test(hash)) {
+    var q = new URLSearchParams(hash.slice(1));
+    history.replaceState(null, '', location.pathname);
+    showLogin('Sign-in problem: ' + (q.get('error_description') || q.get('error') || 'unknown') + '. Please try again.');
+    return;
+  }
+  var s = await state.sb.auth.getSession();
+  await onSession(s.data.session);
+  state.sb.auth.onAuthStateChange(function (event, sess) { if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') onSession(sess); });
+}
+boot();
+})();
+</script>
+</body>
+</html>
