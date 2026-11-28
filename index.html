@@ -203,6 +203,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .ledger { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .sel { flex: none; border-bottom: 1px solid var(--line); padding: 14px 16px; background: var(--panel-2); display: grid; gap: 8px; }
 .sel.has { background: var(--accent-soft); box-shadow: inset 4px 0 0 var(--accent); }
+.sel:empty { display: none; }
 .sel .empty { color: var(--muted); font-size: 14px; }
 .sel .empty b { color: var(--ink); display: block; font-size: 15px; margin-bottom: 2px; }
 .sel-top { display: flex; gap: 10px; align-items: flex-start; }
@@ -298,13 +299,23 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
   .dv-body { grid-template-columns: 1fr; }
   .dv-head { grid-template-columns: 1fr; }
   .unit { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 8px; }
-  .stage { height: min(60vh, 520px); }
+  /* phones (2026-11-28, Russ): less above and below the drawing, and a finger on the drawing scrolls the page */
+  .stage { height: min(44vh, 420px); touch-action: pan-y; }
+  .dv-head { padding: 6px 12px; gap: 3px; }
+  .dv-title h1 { font-size: 20px; }
+  .dv-sub, .dv-title .meta, .unit .ud { display: none; }
+  .ledger .unit { border-top: 1px solid var(--line); padding: 12px 16px 16px; }
   .ledger { border-left: 0; border-top: 1px solid var(--line); }
   .list { overflow: visible; }
   .intro { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .bar { flex-wrap: wrap; gap: 8px 10px; padding: 8px 12px; }
+  .bar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 10px; }
+  .logo b { font-size: 20px; }
+  .nav button, .nav a { padding: 4px 7px; font-size: 14px; }
+  .search input { padding: 5px 10px 5px 30px; font-size: 14px; }
+  .cartbtn { padding: 6px 10px; }
+  .signout { padding: 5px 8px; }
   .search { order: 5; flex-basis: 100%; max-width: none; margin-left: 0; }
   .nav { margin-left: auto; }
   .logo span { display: none; }
@@ -589,6 +600,7 @@ function renderDiagram(dg) {
   main.innerHTML = html; main.scrollTop = 0;
   $('#t-home').addEventListener('click', function () { go('home'); });
   stage = $('#stage'); sheet = $('#sheet');
+  placeUnit();
   buildOverlay(dg); buildList(dg); renderSel();
   bindStage();
   layout(true);
@@ -609,6 +621,13 @@ function renderDiagram(dg) {
     dg.items.forEach(function (it, i) { if (idx < 0) it.parts.forEach(function (p, j) { if (idx < 0 && (p.pn === want || p.alt === want)) { idx = i; optSel[i] = j; } }); });
     if (idx >= 0) select(idx, true);
   }
+}
+function narrow() { return window.matchMedia('(max-width: 980px)').matches; }
+/* on a phone the "Buy complete" box goes under the parts list instead of above the drawing (Russ 2026-11-28) */
+function placeUnit() {
+  var u = $('.unit', main), head = $('.dv-head', main), led = $('.ledger', main); if (!u || !head || !led) return;
+  if (narrow() && u.parentNode !== led) led.appendChild(u);
+  else if (!narrow() && u.parentNode !== head) head.appendChild(u);
 }
 function shortName(id) { var d = byId[id]; if (!d) return id; return /^\d{4}-/.test(id) ? d.title.replace(/^(\S+(?: \/ \S+)?).*$/, '$1') : d.title; }
 function unitHtml(dg) {
@@ -745,12 +764,16 @@ function bindStage() {
     var prev = pts[e.pointerId]; pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     var ids = Object.keys(pts);
     if (ids.length === 2) {
+      /* two fingers: pinch zooms and the pair's midpoint pans (on a phone one finger scrolls the page) */
       var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y), r = stage.getBoundingClientRect();
+      var oth = String(ids[0]) === String(e.pointerId) ? b : a, mx0 = (prev.x + oth.x) / 2, my0 = (prev.y + oth.y) / 2;
       if (pinch0) zoomAt((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, d / pinch0, false);
+      Z.x += (a.x + b.x) / 2 - mx0; Z.y += (a.y + b.y) / 2 - my0; clamp(); apply();
       pinch0 = d; return;
     }
     if (!down) return;
     var dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (e.pointerType === 'touch' && narrow()) dy = 0; /* up/down with one finger scrolls the page on a phone */
     if (!down.moved && Math.hypot(dx, dy) > 5) { down.moved = true; dragging = true; stage.classList.add('drag'); hideTip(); try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
     if (down.moved) { Z.x = down.zx + dx; Z.y = down.zy + dy; clamp(); apply(); }
   });
@@ -782,7 +805,7 @@ function bindStage() {
   $('#zout').addEventListener('click', function () { var r = stage.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1 / 1.5, true); });
   $('#zfit').addEventListener('click', function () { sheet.classList.toggle('anim', !reduce); layout(true); });
 }
-window.addEventListener('resize', function () { if (cur && stage) layout(false); });
+window.addEventListener('resize', function () { if (cur && stage) { placeUnit(); layout(false); } });
 
 /* ---- selection ---- */
 function select(i, pan) {
@@ -810,7 +833,7 @@ function select(i, pan) {
     }
     if (pan) {
       reveal(i);
-      if (window.matchMedia('(max-width: 980px)').matches) {
+      if (narrow()) {
         var sr = stage.getBoundingClientRect();
         if (sr.top < 0 || sr.bottom > window.innerHeight) stage.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
       }
