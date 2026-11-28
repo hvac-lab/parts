@@ -78,6 +78,18 @@ a { color: inherit; }
 .nav { display: flex; gap: 2px; }
 .nav button { background: none; border: 0; color: inherit; padding: 6px 10px; border-radius: 6px; font-weight: 500; opacity: .82; }
 .nav button:hover, .nav button[aria-current="page"] { opacity: 1; background: rgba(255, 255, 255, .12); }
+.nav a { text-decoration: none; padding: 6px 10px; border-radius: 6px; font-weight: 500; opacity: .82; }
+.nav a:hover { opacity: 1; background: rgba(255, 255, 255, .12); }
+.signout { flex: none; background: none; border: 1px solid rgba(255, 255, 255, .4); color: inherit; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+.signout:hover { background: rgba(255, 255, 255, .12); }
+/* sign-in gate (2026-11-27): the page shows nothing until a Google account on the list is signed in */
+.gate { max-width: 520px; margin: 40px auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 28px 24px; text-align: center; }
+.gate h1 { font-family: var(--font-display); font-weight: 700; font-size: 34px; text-transform: uppercase; margin: 0 0 8px; line-height: 1; }
+.gate p { margin: 8px 0; }
+.gate .hint { color: var(--muted); font-size: 13.5px; }
+.google { display: inline-flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 18px; font-size: 16px; font-weight: 600; box-shadow: var(--shadow); }
+.google:disabled { opacity: .6; }
+.google svg { width: 20px; height: 20px; }
 .search { flex: 1; min-width: 0; max-width: 520px; margin-left: auto; position: relative; }
 .search input {
   width: 100%; border: 1px solid transparent; background: rgba(255, 255, 255, .13); color: inherit; border-radius: 6px;
@@ -311,6 +323,7 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
   <nav class="nav" aria-label="Sections">
     <button type="button" id="nav-home">Diagrams</button>
     <button type="button" id="nav-catalog">Kits &amp; accessories</button>
+    <a id="nav-admin" href="admin.html" hidden>Admin</a>
   </nav>
   <div class="search" role="search">
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -319,6 +332,7 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
     <div class="results" id="results" role="listbox" aria-label="Search results"></div>
   </div>
   <button class="cartbtn" id="cartbtn" type="button" aria-haspopup="dialog"><span class="lbl">Cart</span><span class="count num" id="cartcount">0</span></button>
+  <button class="signout" id="signout" type="button" hidden title="Sign out">Sign out</button>
 </header>
 
 <main id="main"><div class="loading">Loading the parts catalog…</div></main>
@@ -331,6 +345,8 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
   <div class="totals" id="totals"></div>
 </aside>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
 <script>
 (function () {
 'use strict';
@@ -448,6 +464,7 @@ function openDiagram(id, mode, sel) {
 }
 var lastRoute = null;
 function route(name) {
+  if (!D) return;   /* nothing to show before the sign-in gate has loaded the catalog */
   name = name || (location.hash || '').replace(/^#/, '') || 'home';
   if (name === lastRoute && !pendingSel) return;
   lastRoute = name; hideTip();
@@ -951,16 +968,79 @@ document.addEventListener('keydown', function (e) {
 
 /* ------------------------------------------------------------ start */
 loadCart();
-fetch('data.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (data) {
-  D = data;
-  D.diagrams.forEach(function (d) { byId[d.id] = d; bySlug[slug(d.id)] = d; (d.covers || []).forEach(function (c) { coverMap[c] = d.id; }); });
-  D.diagrams.forEach(function (d) { d.items.forEach(function (it) { it.parts.forEach(function (p) {
-    if (p.drill) { (parents[p.drill] = parents[p.drill] || []); if (parents[p.drill].indexOf(d.id) < 0) parents[p.drill].push(d.id); }
-  }); }); });
-  buildIndex(); renderCart(); route();
-}).catch(function (err) {
-  main.innerHTML = '<div class="loading">The parts catalog could not be loaded (' + esc(err.message) + '). Reload the page to try again.</div>';
-});
+var catalogLoading = false;
+function loadCatalog() {
+  if (D) { lastRoute = null; route(); return; }
+  if (catalogLoading) return;
+  catalogLoading = true;
+  main.innerHTML = '<div class="loading">Loading the parts catalog…</div>';
+  fetch('data.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (data) {
+    D = data;
+    D.diagrams.forEach(function (d) { byId[d.id] = d; bySlug[slug(d.id)] = d; (d.covers || []).forEach(function (c) { coverMap[c] = d.id; }); });
+    D.diagrams.forEach(function (d) { d.items.forEach(function (it) { it.parts.forEach(function (p) {
+      if (p.drill) { (parents[p.drill] = parents[p.drill] || []); if (parents[p.drill].indexOf(d.id) < 0) parents[p.drill].push(d.id); }
+    }); }); });
+    buildIndex(); renderCart(); route();
+  }).catch(function (err) {
+    main.innerHTML = '<div class="loading">The parts catalog could not be loaded (' + esc(err.message) + '). Reload the page to try again.</div>';
+  });
+}
+
+/* ------------------------------------------------------------ sign-in gate (Russ, 2026-11-27: the whole site
+   is locked like the hvac and stream pages; Google sign-in through the shared Supabase project, the allow list
+   parts_allowed_users decides who sees anything, admins get the Admin link; see admin.html) */
+var sb = null;
+function gateHtml(title, body) { return '<div class="wrap"><div class="gate"><h1>' + title + '</h1>' + body + '</div></div>'; }
+var GOOGLE_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.7c-.5 2.9-2.2 5.4-4.7 7.1l7.6 5.9c4.4-4.1 6.9-10.1 6.9-17z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.3 0 11.7-2.1 15.6-5.7l-7.6-5.9c-2.1 1.4-4.8 2.3-8 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>';
+function showLogin(note) {
+  lastRoute = null;
+  main.innerHTML = gateHtml('Parts Finder', '<p>Sign in to see the diagrams, parts and prices.</p>' +
+    '<p><button type="button" class="google" id="gsign">' + GOOGLE_G + 'Sign in with Google</button></p>' +
+    '<p class="hint" id="gmsg">' + esc(note || '') + '</p>' +
+    '<p class="hint">Only people on the list can see anything. Ask Russ to be added.</p>');
+  $('#gsign').addEventListener('click', function () {
+    var b = $('#gsign'); b.disabled = true; $('#gmsg').textContent = 'Opening Google…';
+    sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } })
+      .then(function (r) { if (r.error) { b.disabled = false; $('#gmsg').textContent = 'Google sign-in failed: ' + r.error.message; } });
+  });
+}
+function showNotAllowed(email) {
+  lastRoute = null;
+  main.innerHTML = gateHtml('Not on the list', '<p>' + esc(email) + ' is signed in but not allowed to view this page. Ask Russ to add it.</p>' +
+    '<p><button type="button" class="btn" id="gout">Sign out</button></p>');
+  $('#gout').addEventListener('click', function () { sb.auth.signOut(); });
+}
+function gate() {
+  var cfg = window.PARTS_CONFIG;
+  if (!cfg || !window.supabase) { main.innerHTML = gateHtml('Configuration missing', '<p>config.js or the Supabase library did not load.</p>'); return; }
+  sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  $('#signout').addEventListener('click', function () { sb.auth.signOut(); });
+  var onSession = function (session) {
+    var user = session && session.user || null;
+    $('#signout').hidden = !user; $('#nav-admin').hidden = true;
+    if (!user) { showLogin(); return; }
+    var me = String(user.email || '').toLowerCase();
+    sb.from('parts_allowed_users').select('*').then(function (r) {
+      var mine = !r.error && (r.data || []).filter(function (x) { return String(x.email).toLowerCase() === me; })[0];
+      if (!mine) { showNotAllowed(user.email); return; }
+      $('#nav-admin').hidden = !mine.is_admin;
+      loadCatalog();
+    });
+  };
+  var hash = location.hash || '';
+  if (/^#error=|&error=/.test(hash)) {
+    var q = new URLSearchParams(hash.slice(1));
+    history.replaceState(null, '', location.pathname);
+    showLogin('Sign-in problem: ' + (q.get('error_description') || q.get('error') || 'unknown') + '. Please try again.');
+    sb.auth.onAuthStateChange(function (event, s) { if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') onSession(s); });
+    return;
+  }
+  sb.auth.getSession().then(function (r) {
+    onSession(r.data.session);
+    sb.auth.onAuthStateChange(function (event, s) { if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') onSession(s); });
+  });
+}
+gate();
 })();
 </script>
 </body>
