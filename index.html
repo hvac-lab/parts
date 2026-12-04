@@ -696,7 +696,7 @@ function buildOverlay(dg) {
   svg.addEventListener('pointermove', function (e) {
     if (dragging) { hideTip(); return; }
     var g = e.target.closest('.hs'), i = g ? +g.getAttribute('data-i') : shapeAtClient(e.clientX, e.clientY);
-    hov(i); svg.style.cursor = i >= 0 ? 'pointer' : '';
+    hov(i, true); svg.style.cursor = i >= 0 ? 'pointer' : '';
     if (i >= 0) showTip(i, e.clientX, e.clientY); else hideTip();
   });
   svg.addEventListener('pointerleave', function () { hideTip(); hov(-1); svg.style.cursor = ''; });
@@ -1164,8 +1164,7 @@ function select(i, pan) {
     var row = $('.item[data-i="' + i + '"]', main);
     if (row) {
       row.classList.add('on'); expand(row, true);
-      var list = $('#list'), lr = list.getBoundingClientRect(), rr = row.getBoundingClientRect();
-      if (list.scrollHeight > list.clientHeight && (rr.top < lr.top || rr.bottom > lr.bottom)) list.scrollTop += rr.top - lr.top - 40;
+      revealRow(row, true);
     }
     if (pan) {
       reveal(i);
@@ -1260,14 +1259,31 @@ function buildList(dg) {
   list.addEventListener('pointerover', function (e) { var item = e.target.closest('.item'); hov(item ? +item.getAttribute('data-i') : -1); });
   list.addEventListener('pointerleave', function () { hov(-1); });
 }
+/* Bring a list row into view. slow = eased over 0.6 s (Russ 2026-12-04: the mouse over a part in the drawing whose row
+   is below the list's edge "slowly scroll up the right side and show" it); otherwise at once. Nothing when it is in view. */
+var listAnim = null;
+function revealRow(row, slow) {
+  var list = $('#list'); if (!list || !row || list.scrollHeight <= list.clientHeight) return;
+  var lr = list.getBoundingClientRect(), rr = row.getBoundingClientRect();
+  if (rr.top >= lr.top && rr.bottom <= lr.bottom) return;
+  var top = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, list.scrollTop + rr.top - lr.top - 40));
+  if (listAnim) { cancelAnimationFrame(listAnim); listAnim = null; }
+  if (!slow || reduce) { list.scrollTop = top; return; }
+  var from = list.scrollTop, t0 = performance.now(), dur = 600;
+  (function tick(now) {
+    var k = Math.min(1, (now - t0) / dur); k = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    list.scrollTop = from + (top - from) * k;
+    listAnim = k < 1 ? requestAnimationFrame(tick) : null;
+  })(t0);
+}
 var hovIdx = -1;
-function hov(i) {
+function hov(i, fromDrawing) {
   if (i === hovIdx) return;
   if (hovIdx >= 0 && hsEls[hovIdx]) hsEls[hovIdx].classList.remove('hov');
   hovIdx = i;
   if (i >= 0 && hsEls[i]) hsEls[i].classList.add('hov');
   $$('.item.hov', main).forEach(function (el) { el.classList.remove('hov'); });
-  if (i >= 0) { var row = $('.item[data-i="' + i + '"]', main); if (row) row.classList.add('hov'); }   /* the list row too */
+  if (i >= 0) { var row = $('.item[data-i="' + i + '"]', main); if (row) { row.classList.add('hov'); if (fromDrawing) revealRow(row, true); } }   /* the list row too, scrolled into view */
   showPart('hov', i >= 0 && i !== selIdx ? i : -1);
 }
 function expand(item, open) {
