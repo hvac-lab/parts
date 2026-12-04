@@ -175,11 +175,16 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .hs .lead { stroke: transparent; stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; fill: none; }
 .hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, transparent); }
 .hs:hover .lead, .hs:focus-visible .lead, .hs.hov .lead { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
-.hs:hover .tip, .hs:focus-visible .tip, .hs.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
+/* the part itself is highlighted (image.part, traced from the drawing); the ring at the arrow tip only when no shape was found (.tipring) */
+.hs.tipring:hover .tip, .hs.tipring:focus-visible .tip, .hs.tipring.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
 .hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 .hs.on .lead { stroke: var(--hl); stroke-width: 3; }
-.hs.on .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.hs.on.tipring .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes pulse { 50% { transform: scale(1.18); } }
+.sheet svg image.part { pointer-events: none; }
+.sheet svg image.part.hov { opacity: .55; }
+.sheet svg image.part.on { animation: glow 1.6s ease-in-out infinite; }
+@keyframes glow { 50% { opacity: .55; } }
 .plus circle { fill: #1b4533; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .plus path { stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; fill: none; }
 .plus { pointer-events: none; }
@@ -324,7 +329,7 @@ table.cat .pn { font-family: var(--font-mono); font-weight: 600; white-space: no
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet.anim, .drawer, .card { transition: none; }
-  .hs.on .tip, .hs.on .bal, .cartbtn.bump { animation: none; }
+  .hs.on .tip, .hs.on .bal, .cartbtn.bump, .sheet svg image.part.on { animation: none; }
 }
 </style>
 </head>
@@ -604,6 +609,7 @@ function renderDiagram(dg) {
   buildOverlay(dg); buildList(dg); renderSel();
   bindStage();
   layout(true);
+  setTimeout(function () { if (cur === dg && sheet) diagramInk(dg); }, 300);   /* trace the ink early, so the first hover does not wait */
   if (!reduce && enterMode) {
     var from = enterMode === 'up' ? 1.18 : enterMode === 'drill' ? 0.82 : 1;
     if (from !== 1) {
@@ -686,6 +692,168 @@ function buildOverlay(dg) {
   });
   svg.addEventListener('pointermove', function (e) { var g = e.target.closest('.hs'); if (g && !dragging) showTip(+g.getAttribute('data-i'), e.clientX, e.clientY); else hideTip(); });
   svg.addEventListener('pointerleave', hideTip);
+  svg.addEventListener('pointerover', function (e) { var g = e.target.closest('.hs'); hov(g ? +g.getAttribute('data-i') : -1); });
+  svg.addEventListener('pointerleave', function () { hov(-1); });
+}
+
+/* ---- the part itself, traced from the drawing (Russ 2026-12-04: "instead of a circle on a part, highlight the part") ----
+   The data only knows the balloon and the point its arrow touches. So the drawing is read once per diagram at 1000 px wide:
+   ink = every pixel that is not white and not a blue dashed assembly line; the balloons and their leader lines are erased;
+   the ink is NOT thickened (that joined touching parts). For an item, the ink nearest its arrow tip is the seed and everything
+   8-connected to it is the part; holes are filled so it reads as one shape. The shape becomes a small PNG (orange, glowing)
+   laid over the drawing, and a second PNG keeps the veil off it. A part that cannot be traced (no tip, picture not readable,
+   shape over 20 % of the picture because parts are drawn touching) falls back to the old ring at the tip (class tipring).
+   The map is made once per diagram (about 0.1-0.3 s, right after the picture loads) and the shapes are kept per item. */
+var inkCache = {}, shapeCache = {}, partEls = { on: null, hov: null };
+function diagramInk(dg) {
+  var c = inkCache[dg.id], img = $('img', sheet);
+  if (c && c.wait) { if (c.wait === img) return null; c = null; }
+  if (c) return c;
+  if (!img || !img.complete || !img.naturalWidth) {
+    if (img) { inkCache[dg.id] = { wait: img }; img.addEventListener('load', function () { if (inkCache[dg.id] && inkCache[dg.id].wait === img) delete inkCache[dg.id]; if (cur === dg) { diagramInk(dg); refreshParts(); } }, { once: true }); }
+    return null;
+  }
+  var W = 1000, H = Math.round(1000 * dg.h / dg.w), cv = document.createElement('canvas'), px;
+  cv.width = W; cv.height = H;
+  try { var cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, W, H); px = cx.getImageData(0, 0, W, H).data; }
+  catch (e) { return (inkCache[dg.id] = { bad: true }); }
+  var ink = new Uint8Array(W * H), i, n = W * H;
+  for (i = 0; i < n; i++) {
+    var r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (mn > 215) continue;
+    if (b > 140 && b - r > 50 && b - g > 25) continue;
+    ink[i] = 1;
+  }
+  var raw = ink.slice();
+  dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
+    var x = sp.x * W, y = sp.y * H;
+    if (!sp.rect) clearEllipse(ink, W, H, x, y, sp.rx * W + 6, sp.ry * H + 6);
+    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, x, y, t[0] * W, t[1] * H, Math.max(sp.rx * W, sp.ry * H) + 7); });
+  }); });
+  return (inkCache[dg.id] = { W: W, H: H, ink: ink });
+}
+function clearEllipse(a, W, H, x, y, rx, ry) {
+  var x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(W - 1, Math.ceil(x + rx)), y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(H - 1, Math.ceil(y + ry));
+  for (var yy = y0; yy <= y1; yy++) for (var xx = x0; xx <= x1; xx++) { var dx = (xx - x) / rx, dy = (yy - y) / ry; if (dx * dx + dy * dy <= 1) a[yy * W + xx] = 0; }
+}
+/* Erase a leader line from the balloon (x0,y0) towards the tip (x1,y1). The data's tip often lies inside the part, so the
+   line is walked instead: thin (the shaft, ink width <= 4 px across) = erased 3 px wide; the first wide stretch is the
+   arrowhead, erased 6 px wide for at most 18 px, and the walk ends there - unless a thin line goes on behind it (then it
+   was another line crossing the leader). Widths are read on the untouched map (raw). */
+function eraseLeader(a, raw, W, H, x0, y0, x1, y1, t0) {
+  var len = Math.hypot(x1 - x0, y1 - y0); if (len < 1) return;
+  var ux = (x1 - x0) / len, uy = (y1 - y0) / len, vx = -uy, vy = ux, tEnd = len + 30;
+  function width(t) {
+    var cx = x0 + ux * t, cy = y0 + uy * t, n = 0;
+    for (var k = -8; k <= 8; k++) { var xx = Math.round(cx + vx * k), yy = Math.round(cy + vy * k); if (xx >= 0 && yy >= 0 && xx < W && yy < H && raw[yy * W + xx]) n++; }
+    return n;
+  }
+  var t = t0, gap = 0, k, w;
+  while (t < tEnd) {
+    w = width(t);
+    if (w === 0) { if (++gap > 6) return; t++; continue; }
+    gap = 0;
+    if (w <= 4) { clearEllipse(a, W, H, x0 + ux * t, y0 + uy * t, 3, 3); t++; continue; }
+    var tw = t, empty = 0;
+    while (t < tEnd && t - tw < 18) { clearEllipse(a, W, H, x0 + ux * t, y0 + uy * t, 6, 6); t++; if (width(t) === 0) { if (++empty >= 2) break; } else empty = 0; }
+    var on = 0; for (k = 1; k <= 12; k++) { w = width(t + k); if (w > 0 && w <= 4) on++; }
+    if (on < 8) return;
+  }
+}
+function nearestInk(ink, skip, W, H, x, y, R) {
+  var best = -1, bd = Infinity, cx = Math.round(x), cy = Math.round(y);
+  for (var yy = Math.max(0, cy - R); yy <= Math.min(H - 1, cy + R); yy++) for (var xx = Math.max(0, cx - R); xx <= Math.min(W - 1, cx + R); xx++) {
+    var p = yy * W + xx; if (!ink[p] || skip[p]) continue;
+    var d = (xx - x) * (xx - x) + (yy - y) * (yy - y); if (d < bd) { bd = d; best = p; }
+  }
+  return bd <= R * R ? best : -1;
+}
+function partShape(dg, i) {
+  var sc = shapeCache[dg.id] || (shapeCache[dg.id] = {}); if (i in sc) return sc[i];
+  var c = diagramInk(dg); if (!c) return null;
+  if (c.bad) return (sc[i] = false);
+  var it = dg.items[i], W = c.W, H = c.H, ink = c.ink, seeds = [];
+  it.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) { seeds.push([t[0] * W, t[1] * H]); }); });
+  if (!seeds.length) return (sc[i] = false);
+  var comp = new Uint8Array(W * H), cnt = 0, cap = 0.15 * W * H, bx0 = W, by0 = H, bx1 = -1, by1 = -1, stack = [], p, x, y;
+  seeds.forEach(function (sd) {
+    for (var tries = 0; tries < 3 && cnt < cap; tries++) {
+      var s0 = nearestInk(ink, comp, W, H, sd[0], sd[1], 30); if (s0 < 0) break;
+      var n0 = cnt; stack.push(s0); comp[s0] = 1;
+      while (stack.length && cnt < cap) {
+        p = stack.pop(); cnt++; x = p % W; y = (p - x) / W;
+        if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {   /* 8 neighbours: thin diagonal lines stay connected */
+          if (!dx && !dy) continue; var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+          var q2 = yy * W + xx; if (ink[q2] && !comp[q2]) { comp[q2] = 1; stack.push(q2); }
+        }
+      }
+      if (cnt - n0 >= 60) break;   /* a speck (left-over of the arrowhead): look for the next ink */
+    }
+  });
+  /* nothing found, or the "part" is most of the picture (parts drawn touching each other, a photo-like picture): the ring instead */
+  if (cnt < 60 || cnt >= cap || (bx1 - bx0 + 1) * (by1 - by0 + 1) > 0.2 * W * H) return (sc[i] = false);
+  /* fill holes: whatever the outside cannot reach inside the box is part of the shape */
+  var m = 2, x0 = Math.max(0, bx0 - m), y0 = Math.max(0, by0 - m), x1 = Math.min(W - 1, bx1 + m), y1 = Math.min(H - 1, by1 + m), bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  var sil = new Uint8Array(bw * bh), q = [];
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) sil[y * bw + x] = comp[(y + y0) * W + x + x0];
+  for (x = 0; x < bw; x++) { if (!sil[x]) { sil[x] = 2; q.push(x); } if (!sil[(bh - 1) * bw + x]) { sil[(bh - 1) * bw + x] = 2; q.push((bh - 1) * bw + x); } }
+  for (y = 0; y < bh; y++) { if (!sil[y * bw]) { sil[y * bw] = 2; q.push(y * bw); } if (!sil[y * bw + bw - 1]) { sil[y * bw + bw - 1] = 2; q.push(y * bw + bw - 1); } }
+  while (q.length) {
+    p = q.pop(); x = p % bw; y = (p - x) / bw;
+    if (x > 0 && !sil[p - 1]) { sil[p - 1] = 2; q.push(p - 1); }
+    if (x < bw - 1 && !sil[p + 1]) { sil[p + 1] = 2; q.push(p + 1); }
+    if (y > 0 && !sil[p - bw]) { sil[p - bw] = 2; q.push(p - bw); }
+    if (y < bh - 1 && !sil[p + bw]) { sil[p + bw] = 2; q.push(p + bw); }
+  }
+  /* draw: orange shape with a glow (the part), and black on white (the veil's mask) */
+  var pad = 16, cw = bw + 2 * pad, ch = bh + 2 * pad;
+  var tc = document.createElement('canvas'); tc.width = cw; tc.height = ch;
+  var tx = tc.getContext('2d'), id = tx.createImageData(cw, ch), d = id.data;
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (sil[y * bw + x] !== 2) { var k = ((y + pad) * cw + x + pad) * 4; d[k] = 226; d[k + 1] = 87; d[k + 2] = 10; d[k + 3] = 255; }
+  tx.putImageData(id, 0, 0);
+  var oc = document.createElement('canvas'); oc.width = cw; oc.height = ch;
+  var ox = oc.getContext('2d');
+  ox.shadowColor = 'rgba(226,87,10,.9)'; ox.shadowBlur = 10; ox.drawImage(tc, 0, 0); ox.drawImage(tc, 0, 0);
+  ox.shadowBlur = 0; ox.globalCompositeOperation = 'destination-out'; ox.globalAlpha = .58; ox.drawImage(tc, 0, 0);
+  var tb = document.createElement('canvas'); tb.width = cw; tb.height = ch;
+  var bx = tb.getContext('2d'); bx.drawImage(tc, 0, 0); bx.globalCompositeOperation = 'source-in'; bx.fillStyle = '#000'; bx.fillRect(0, 0, cw, ch);
+  var mc = document.createElement('canvas'); mc.width = cw; mc.height = ch;
+  var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.fillRect(0, 0, cw, ch);
+  mx.shadowColor = '#000'; mx.shadowBlur = 14; mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0);
+  return (sc[i] = { x: x0 - pad, y: y0 - pad, w: cw, h: ch, url: oc.toDataURL(), murl: mc.toDataURL() });
+}
+function showPart(kind, i) {
+  if (partEls[kind]) { partEls[kind].parentNode && partEls[kind].parentNode.removeChild(partEls[kind]); partEls[kind] = null; }
+  if (i < 0 || !cur || !svg || !hsEls[i]) return null;
+  var sh = partShape(cur, i);
+  hsEls[i].classList.toggle('tipring', sh === false);
+  if (!sh) return sh;
+  var im = s('image', { 'class': 'part ' + kind, x: sh.x, y: sh.y, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.url });
+  svg.insertBefore(im, veil.nextSibling);
+  partEls[kind] = im;
+  return sh;
+}
+/* the veil: everything but item i dimmed; the part's own shape, its balloon and the leader stay bright */
+function dimTo(i) {
+  while (maskG.firstChild) maskG.removeChild(maskG.firstChild);
+  if (i < 0) { showPart('on', -1); veil.classList.remove('show'); return; }
+  var it = cur.items[i], VW = 1000, VH = 1000 * cur.h / cur.w, sh = showPart('on', i);
+  it.spots.forEach(function (sp) {
+    maskG.appendChild(s(sp.rect ? 'rect' : 'ellipse', sp.rect ? { x: sp.x * VW - sp.rx * VW - 10, y: sp.y * VH - sp.ry * VH - 10, width: sp.rx * VW * 2 + 20, height: sp.ry * VH * 2 + 20, rx: 6, fill: '#000' }
+      : { cx: sp.x * VW, cy: sp.y * VH, rx: sp.rx * VW + 16, ry: sp.ry * VH + 16, fill: '#000' }));
+    (sp.tips || []).forEach(function (t) {
+      if (!sh) maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
+      maskG.appendChild(s('line', { x1: sp.x * VW, y1: sp.y * VH, x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
+    });
+  });
+  if (sh) maskG.appendChild(s('image', { x: sh.x, y: sh.y, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl }));
+  veil.classList.toggle('show', it.spots.length > 0);
+}
+function refreshParts() {
+  if (!cur || !svg) return;
+  if (selIdx >= 0) dimTo(selIdx);
+  if (hovIdx >= 0 && hovIdx !== selIdx) showPart('hov', hovIdx);
 }
 function drillTarget(i) { var it = cur.items[i]; var p = it.parts[optSel[i] || 0]; if (p && p.drill) return p.drill; var q = it.parts.filter(function (x) { return x.drill; })[0]; return q ? q.drill : null; }
 
@@ -808,19 +976,10 @@ function select(i, pan) {
   if (selIdx >= 0 && hsEls[selIdx]) hsEls[selIdx].classList.remove('on');
   $$('.item.on', main).forEach(function (el) { el.classList.remove('on'); });
   selIdx = i;
-  while (maskG.firstChild) maskG.removeChild(maskG.firstChild);
+  dimTo(i);
+  if (hovIdx === i) showPart('hov', -1);
   if (i >= 0) {
-    var it = cur.items[i], VW = 1000, VH = 1000 * cur.h / cur.w;
     if (hsEls[i]) { hsEls[i].classList.add('on'); svg.appendChild(hsEls[i]); }
-    it.spots.forEach(function (sp) {
-      maskG.appendChild(s(sp.rect ? 'rect' : 'ellipse', sp.rect ? { x: sp.x * VW - sp.rx * VW - 10, y: sp.y * VH - sp.ry * VH - 10, width: sp.rx * VW * 2 + 20, height: sp.ry * VH * 2 + 20, rx: 6, fill: '#000' }
-        : { cx: sp.x * VW, cy: sp.y * VH, rx: sp.rx * VW + 16, ry: sp.ry * VH + 16, fill: '#000' }));
-      (sp.tips || []).forEach(function (t) {
-        maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
-        maskG.appendChild(s('line', { x1: sp.x * VW, y1: sp.y * VH, x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
-      });
-    });
-    veil.classList.toggle('show', it.spots.length > 0);
     var row = $('.item[data-i="' + i + '"]', main);
     if (row) {
       row.classList.add('on'); expand(row, true);
@@ -834,7 +993,7 @@ function select(i, pan) {
         if (sr.top < 0 || sr.bottom > window.innerHeight) stage.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
       }
     }
-  } else veil.classList.remove('show');
+  }
   renderSel();
 }
 function drillInto(i) {
@@ -921,7 +1080,13 @@ function buildList(dg) {
   list.addEventListener('pointerleave', function () { hov(-1); });
 }
 var hovIdx = -1;
-function hov(i) { if (i === hovIdx) return; if (hovIdx >= 0 && hsEls[hovIdx]) hsEls[hovIdx].classList.remove('hov'); hovIdx = i; if (i >= 0 && hsEls[i]) hsEls[i].classList.add('hov'); }
+function hov(i) {
+  if (i === hovIdx) return;
+  if (hovIdx >= 0 && hsEls[hovIdx]) hsEls[hovIdx].classList.remove('hov');
+  hovIdx = i;
+  if (i >= 0 && hsEls[i]) hsEls[i].classList.add('hov');
+  showPart('hov', i >= 0 && i !== selIdx ? i : -1);
+}
 function expand(item, open) {
   var o = $('.opts', item), b = $('[data-more]', item); if (!o || !b) return;
   o.hidden = !open; b.textContent = open ? 'Show fewer' : 'Show all ' + (o.children.length + 1) + ' versions';
