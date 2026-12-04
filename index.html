@@ -671,7 +671,8 @@ function buildOverlay(dg) {
     it.spots.forEach(function (sp) {
       var x = sp.x * VW, y = sp.y * VH, rx = sp.rx * VW + 3, ry = sp.ry * VH + 3;
       (sp.tips || []).forEach(function (t) {
-        g.appendChild(s('line', { 'class': 'lead', x1: x, y1: y, x2: t[0] * VW, y2: t[1] * VH }));
+        var e0 = edgeOf(x, y, rx, ry, t[0] * VW, t[1] * VH);   /* the line starts at the ring's edge, nothing inside the balloon (Russ 2026-12-04) */
+        g.appendChild(s('line', { 'class': 'lead', x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH }));
       });
       (sp.tips || []).forEach(function (t) { g.appendChild(s('circle', { 'class': 'tip', cx: t[0] * VW, cy: t[1] * VH, r: 24 })); });
       if (sp.rect) g.appendChild(s('rect', { 'class': 'bal', x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry, rx: 4 }));
@@ -844,7 +845,8 @@ function dimTo(i) {
       : { cx: sp.x * VW, cy: sp.y * VH, rx: sp.rx * VW + 16, ry: sp.ry * VH + 16, fill: '#000' }));
     (sp.tips || []).forEach(function (t) {
       if (!sh) maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
-      maskG.appendChild(s('line', { x1: sp.x * VW, y1: sp.y * VH, x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
+      var e0 = edgeOf(sp.x * VW, sp.y * VH, sp.rx * VW + 3, sp.ry * VH + 3, t[0] * VW, t[1] * VH);
+      maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
   if (sh) maskG.appendChild(s('image', { x: sh.x, y: sh.y, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl }));
@@ -854,6 +856,11 @@ function refreshParts() {
   if (!cur || !svg) return;
   if (selIdx >= 0) dimTo(selIdx);
   if (hovIdx >= 0 && hovIdx !== selIdx) showPart('hov', hovIdx);
+}
+/* the point on the ellipse (cx,cy,rx,ry) in the direction of (tx,ty) */
+function edgeOf(cx, cy, rx, ry, tx, ty) {
+  var dx = tx - cx, dy = ty - cy, k = Math.sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
+  return k > 0 ? [cx + dx / k, cy + dy / k] : [cx, cy];
 }
 function drillTarget(i) { var it = cur.items[i]; var p = it.parts[optSel[i] || 0]; if (p && p.drill) return p.drill; var q = it.parts.filter(function (x) { return x.drill; })[0]; return q ? q.drill : null; }
 
