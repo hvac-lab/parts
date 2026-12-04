@@ -675,9 +675,10 @@ function buildOverlay(dg) {
     var g = s('g', { 'class': 'hs', 'data-i': i, tabindex: 0, role: 'button', 'aria-label': (dg.keyless ? '' : 'Item ' + it.key + ': ') + (p0.pn || p0.ref || '') + ' ' + p0.desc });
     it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), x = b.x, y = b.y, rx = b.rx, ry = b.ry;
-      (sp.tips || []).forEach(function (t) {
+      (sp.tips || []).forEach(function (t, k) {
         var e0 = edgeOf(x, y, rx, ry, t[0] * VW, t[1] * VH);   /* the line starts at the ring's edge, nothing inside the balloon (Russ 2026-12-04) */
-        g.appendChild(s('line', { 'class': 'lead', x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH }));
+        var te = arrowEnd(sp, k, VW, VH);
+        g.appendChild(s('line', { 'class': 'lead', x1: e0[0], y1: e0[1], x2: te[0], y2: te[1] }));
       });
       (sp.tips || []).forEach(function (t) { g.appendChild(s('circle', { 'class': 'tip', cx: t[0] * VW, cy: t[1] * VH, r: 24 })); });
       if (sp.rect) g.appendChild(s('rect', { 'class': 'bal', x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry, rx: 4 }));
@@ -751,7 +752,11 @@ function diagramInk(dg) {
   var base = ink.slice();   /* balloons gone, leaders kept: the map the faces are read from */
   dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
     var b = balloonOf(sp, W, H);
-    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, b.x, b.y, t[0] * W, t[1] * H, Math.max(b.rx, b.ry) + 4); });
+    (sp.tips || []).forEach(function (t, k) {
+      var tx = t[0] * W, ty = t[1] * H, tEnd = eraseLeader(ink, raw, W, H, b.x, b.y, tx, ty, Math.max(b.rx, b.ry) + 4);
+      var len = Math.hypot(tx - b.x, ty - b.y);
+      if (tEnd != null && len > 1) { sp.ends = sp.ends || []; sp.ends[k] = [(b.x + (tx - b.x) / len * tEnd) / W, (b.y + (ty - b.y) / len * tEnd) / H]; }   /* where the printed arrow ends */
+    });
   }); });
   placeBalloons(dg);
   return (inkCache[dg.id] = { W: W, H: H, ink: ink, base: base });
@@ -891,8 +896,11 @@ function clearEllipse(a, W, H, x, y, rx, ry) {
    arrowhead, erased 6 px wide for at most 18 px, and the walk ends there - unless a thin line goes on behind it (then it
    was another line crossing the leader). Widths are read on the untouched map (raw). */
 function eraseLeader(a, raw, W, H, x0, y0, x1, y1, t0) {
-  var len = Math.hypot(x1 - x0, y1 - y0); if (len < 1) return;
-  var ux = (x1 - x0) / len, uy = (y1 - y0) / len, vx = -uy, vy = ux, tEnd = len + 30;
+  /* returns where the printed arrow ends (distance from the balloon's centre along the leader, 1 px past its last ink),
+     or null when no leader was found; the drawn orange line ends there, not at the data's tip point inside the part
+     (Russ 2026-12-04: "the orange line is extending past the end of the arrow") */
+  var len = Math.hypot(x1 - x0, y1 - y0); if (len < 1) return null;
+  var ux = (x1 - x0) / len, uy = (y1 - y0) / len, vx = -uy, vy = ux, tEnd = len + 30, last = -1;
   function width(t) {
     var cx = x0 + ux * t, cy = y0 + uy * t, n = 0;
     for (var k = -8; k <= 8; k++) { var xx = Math.round(cx + vx * k), yy = Math.round(cy + vy * k); if (xx >= 0 && yy >= 0 && xx < W && yy < H && raw[yy * W + xx]) n++; }
@@ -901,14 +909,15 @@ function eraseLeader(a, raw, W, H, x0, y0, x1, y1, t0) {
   var t = t0, gap = 0, k, w;
   while (t < tEnd) {
     w = width(t);
-    if (w === 0) { if (++gap > 6) return; t++; continue; }
-    gap = 0;
+    if (w === 0) { if (++gap > 6) break; t++; continue; }
+    gap = 0; last = t;
     if (w <= 4) { clearEllipse(a, W, H, x0 + ux * t, y0 + uy * t, 3, 3); t++; continue; }
     var tw = t, empty = 0;
-    while (t < tEnd && t - tw < 18) { clearEllipse(a, W, H, x0 + ux * t, y0 + uy * t, 6, 6); t++; if (width(t) === 0) { if (++empty >= 2) break; } else empty = 0; }
+    while (t < tEnd && t - tw < 18) { clearEllipse(a, W, H, x0 + ux * t, y0 + uy * t, 6, 6); t++; if (width(t) === 0) { if (++empty >= 2) break; } else { empty = 0; last = t; } }
     var on = 0; for (k = 1; k <= 12; k++) { w = width(t + k); if (w > 0 && w <= 4) on++; }
-    if (on < 8) return;
+    if (on < 8) break;
   }
+  return last >= 0 ? last + 1 : null;
 }
 function nearestInk(ink, skip, W, H, x, y, R) {
   var best = -1, bd = Infinity, cx = Math.round(x), cy = Math.round(y);
@@ -1096,10 +1105,11 @@ function dimTo(i) {
     var b = balloonOf(sp, VW, VH);
     maskG.appendChild(s(sp.rect ? 'rect' : 'ellipse', sp.rect ? { x: b.x - b.rx - 7, y: b.y - b.ry - 7, width: b.rx * 2 + 14, height: b.ry * 2 + 14, rx: 6, fill: '#000' }
       : { cx: b.x, cy: b.y, rx: b.rx + 13, ry: b.ry + 13, fill: '#000' }));
-    (sp.tips || []).forEach(function (t) {
+    (sp.tips || []).forEach(function (t, k) {
       if (!sh) maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
       var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH);
-      maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
+      var te = arrowEnd(sp, k, VW, VH);
+      maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: te[0], y2: te[1], stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
   if (sh) [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) { maskG.appendChild(s('image', { x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl })); });
@@ -1145,10 +1155,15 @@ function placeBalloons(dg) {
       var b = balloonOf(sp, VW, VH), el = bals[si];
       if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
       var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); }
-      (sp.tips || []).forEach(function (t) { var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); } });
+      (sp.tips || []).forEach(function (t, k) { var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), te = arrowEnd(sp, k, VW, VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); ln.setAttribute('x2', te[0]); ln.setAttribute('y2', te[1]); } });
       if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
     });
   });
+}
+/* where the drawn leader ends (viewBox units): the printed arrow's end found by eraseLeader (sp.ends[k]), else the data's tip */
+function arrowEnd(sp, k, VW, VH) {
+  var e = sp.ends && sp.ends[k], t = sp.tips[k];
+  return e ? [e[0] * VW, e[1] * VH] : [t[0] * VW, t[1] * VH];
 }
 /* the point on the ellipse (cx,cy,rx,ry) in the direction of (tx,ty) */
 function edgeOf(cx, cy, rx, ry, tx, ty) {
