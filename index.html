@@ -176,7 +176,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 /* a lit balloon is drawn over the printed one: opaque fill and the item number as text at the ring's centre (Russ 2026-12-04:
    "numbers in the circle are still not centered"; the drawing's own digits sit a few px off on some balloons) */
 .hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, #fff); }
-.hs .num { display: none; pointer-events: none; font-family: Arial, Helvetica, sans-serif; font-weight: 600; fill: #1f2a24; }
+.hs .num { display: none; pointer-events: none; font-family: Arial, Helvetica, sans-serif; font-weight: 400; fill: #1f2a24; }   /* size and weight of the printed digits (digit height ~0.47 x the balloon radius, measured 2026-12-04) */
 .hs .num.ok, .hs:hover .num, .hs:focus-visible .num, .hs.hov .num, .hs.on .num { display: block; }
 /* at rest too (Russ 2026-12-04: "cent the number in the white circle when it is not highlighted"): once the printed circle is
    found, a white disc with a thin dark ring covers it and the number is drawn centred; balloons without a found circle stay printed */
@@ -695,7 +695,7 @@ function buildOverlay(dg) {
       else {
         g.appendChild(s('ellipse', { 'class': 'cover', 'data-si': si, cx: x, cy: y, rx: rx - 2, ry: ry - 2 }));   /* shown by placeBalloons once the printed circle is found */
         g.appendChild(s('ellipse', { 'class': 'bal', cx: x, cy: y, rx: rx, ry: ry }));
-        if (!dg.keyless && it.key) { var tx = s('text', { 'class': 'num', 'data-si': si, x: x, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (ry * 1.15).toFixed(1) }); tx.textContent = it.key; g.appendChild(tx); }
+        if (!dg.keyless && it.key) { var tx = s('text', { 'class': 'num', 'data-si': si, x: x, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (ry * NUM_SIZE).toFixed(1) }); tx.textContent = it.key; g.appendChild(tx); }
       }
       if (drill) {
         var pr = 8.5, pg = s('g', { 'class': 'plus', transform: 'translate(' + (x + rx * 0.74) + ' ' + (y - ry * 0.74) + ')' });
@@ -734,6 +734,7 @@ function buildOverlay(dg) {
    Only then the old ring at the tip (class tipring): 28 of the 313 arrow items on 2026-12-04.
    The map is made once per diagram (about 0.1-0.4 s, right after the picture loads) and the shapes are kept per item. */
 var inkCache = {}, shapeCache = {}, partEls = { on: [], hov: [] };
+var NUM_SIZE = 0.68;   /* font-size of the balloon number as a share of the ring's radius: the printed digits are ~0.47 x the radius tall, Arial's digits are 0.716 x the font-size (Russ 2026-12-04: "Numbers are too big, put them back to the original") */
 function diagramInk(dg) {
   var c = inkCache[dg.id], img = $('img', sheet);
   if (c && c.wait) { if (c.wait === img) return null; c = null; }
@@ -1054,6 +1055,25 @@ function findCopies(c, dg, i, sh) {
   var tpl = [];
   for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x] && ink[(y + h.y0) * W + x + h.x0]) tpl.push(x, y);
   var n = tpl.length / 2; if (n < 40) return [];
+  /* A copy must be as free-standing as the original: when the original's shape was the plain line trace (an isolated
+     piece of ink), the ink at the candidate, flooded from the template's pixels, must not run on far outside the
+     silhouette (a short bolt's template fits inside any longer bolt, 192A item 3). */
+  var pad = 3, grownSil = null;
+  if (!sh.via) { var pw = bw + 2 * pad, ph = bh + 2 * pad, ps = new Uint8Array(pw * ph); for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x]) ps[(y + pad) * pw + x + pad] = 1; grownSil = grow(ps, pw, ph, 2); }
+  function escapes(ox, oy) {   /* ink pixels reached from the template's ink at (ox, oy) that lie outside the grown silhouette */
+    if (!grownSil) return 0;
+    var pw = bw + 2 * pad, ph = bh + 2 * pad, m = 30, X0 = Math.max(0, ox - m), Y0 = Math.max(0, oy - m), X1 = Math.min(W - 1, ox + bw + m), Y1 = Math.min(H - 1, oy + bh + m);
+    var bwid = X1 - X0 + 1, seen = new Uint8Array(bwid * (Y1 - Y0 + 1)), st = [], out = 0, lim = n * 0.15 + 20;
+    function key(x, y) { return (y - Y0) * bwid + (x - X0); }
+    for (var j = 0; j < tpl.length; j += 2) { var sx = ox + tpl[j], sy = oy + tpl[j + 1]; if (sx < X0 || sy < Y0 || sx > X1 || sy > Y1) continue; var k0 = key(sx, sy); if (ink[sy * W + sx] && !seen[k0]) { seen[k0] = 1; st.push(sx, sy); } }
+    while (st.length && out <= lim) {
+      var py = st.pop(), px = st.pop(), lx = px - ox + pad, ly = py - oy + pad;
+      if (lx < 0 || ly < 0 || lx >= pw || ly >= ph || !grownSil[ly * pw + lx]) out++;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var qx = px + dx, qy = py + dy; if (qx < X0 || qy < Y0 || qx > X1 || qy > Y1) continue; var kq = key(qx, qy); if (ink[qy * W + qx] && !seen[kq]) { seen[kq] = 1; st.push(qx, qy); } }
+    }
+    return out;
+  }
+  var escLim = n * 0.15 + 20;
   var others = [];
   dg.items.forEach(function (o, j) { if (j === i) return; o.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) { others.push([t[0] * W, t[1] * H]); }); }); });
   var skip = Math.max(3, Math.ceil(n / 300)), sub = []; for (k = 0; k < tpl.length; k += 2 * skip) sub.push(tpl[k], tpl[k + 1]);
@@ -1064,6 +1084,7 @@ function findCopies(c, dg, i, sh) {
     if (m >= nsub * 0.65) cands.push([ox, oy, m / nsub]);
   }
   cands.sort(function (a, b) { return b[2] - a[2]; });
+  if (cands.length > 80) cands.length = 80;   /* refining and the free-standing test are dear: the 80 best spots only */
   var found = [];
   cands.forEach(function (cd) {
     if (found.some(function (f) { return Math.abs(f.dx + h.x0 - cd[0]) < bw * 0.6 && Math.abs(f.dy + h.y0 - cd[1]) < bh * 0.6; })) return;
@@ -1076,6 +1097,7 @@ function findCopies(c, dg, i, sh) {
     if (!best || best.m < n * 0.8) return;
     var tot = 0; for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x] && ink[(y + best.oy) * W + x + best.ox]) tot++;
     if (best.m < tot * 0.6) return;
+    if (escapes(best.ox, best.oy) > escLim) return;   /* part of a bigger shape */
     var cx = best.ox + bw / 2, cy = best.oy + bh / 2;
     if (others.some(function (t) { return Math.abs(t[0] - cx) < bw / 2 + 6 && Math.abs(t[1] - cy) < bh / 2 + 6; })) return;
     found.push({ dx: best.ox - h.x0, dy: best.oy - h.y0, score: best.m / n });
@@ -1234,7 +1256,7 @@ function placeBalloons(dg) {
     it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), el = bals[si];
       if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
-      var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); if (sp.fit) tx.classList.add('ok'); }
+      var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * NUM_SIZE).toFixed(1)); if (sp.fit) tx.classList.add('ok'); }
       var cv = g.querySelector('.cover[data-si="' + si + '"]'); if (cv) { cv.setAttribute('cx', b.x); cv.setAttribute('cy', b.y); cv.setAttribute('rx', b.rx - 2); cv.setAttribute('ry', b.ry - 2); if (sp.fit) cv.classList.add('ok'); }
       (sp.tips || []).forEach(function (t, k) { if (t[2] === 0) return; var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), te = arrowEnd(sp, k, VW, VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); ln.setAttribute('x2', te[0]); ln.setAttribute('y2', te[1]); } });
       if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
