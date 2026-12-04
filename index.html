@@ -670,7 +670,7 @@ function buildOverlay(dg) {
     var p0 = it.parts[0], drill = it.parts.some(function (p) { return p.drill; });
     var g = s('g', { 'class': 'hs', 'data-i': i, tabindex: 0, role: 'button', 'aria-label': (dg.keyless ? '' : 'Item ' + it.key + ': ') + (p0.pn || p0.ref || '') + ' ' + p0.desc });
     it.spots.forEach(function (sp) {
-      var x = sp.x * VW, y = sp.y * VH, rx = sp.rx * VW + 3, ry = sp.ry * VH + 3;
+      var b = balloonOf(sp, VW, VH), x = b.x, y = b.y, rx = b.rx, ry = b.ry;
       (sp.tips || []).forEach(function (t) {
         var e0 = edgeOf(x, y, rx, ry, t[0] * VW, t[1] * VH);   /* the line starts at the ring's edge, nothing inside the balloon (Russ 2026-12-04) */
         g.appendChild(s('line', { 'class': 'lead', x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH }));
@@ -679,9 +679,9 @@ function buildOverlay(dg) {
       if (sp.rect) g.appendChild(s('rect', { 'class': 'bal', x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry, rx: 4 }));
       else g.appendChild(s('ellipse', { 'class': 'bal', cx: x, cy: y, rx: rx, ry: ry }));
       if (drill) {
-        var px = x + rx * 0.74, py = y - ry * 0.74, pr = 8.5, pg = s('g', { 'class': 'plus' });
-        pg.appendChild(s('circle', { cx: px, cy: py, r: pr }));
-        pg.appendChild(s('path', { d: 'M' + (px - 4.2) + ' ' + py + 'H' + (px + 4.2) + 'M' + px + ' ' + (py - 4.2) + 'V' + (py + 4.2) }));
+        var pr = 8.5, pg = s('g', { 'class': 'plus', transform: 'translate(' + (x + rx * 0.74) + ' ' + (y - ry * 0.74) + ')' });
+        pg.appendChild(s('circle', { cx: 0, cy: 0, r: pr }));
+        pg.appendChild(s('path', { d: 'M-4.2 0H4.2M0 -4.2V4.2' }));
         g.appendChild(pg);
       }
     });
@@ -736,19 +736,24 @@ function diagramInk(dg) {
   }
   var raw = ink.slice();
   dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
-    if (!sp.rect) clearEllipse(ink, W, H, sp.x * W, sp.y * H, sp.rx * W + 6, sp.ry * H + 6);
+    if (sp.rect) return;
+    if (!sp.fit) { var f = fitBalloon(raw, W, H, sp.x * W, sp.y * H, sp.rx * W, sp.ry * H); if (f) sp.fit = { x: f.cx / W, y: f.cy / H, rx: f.rx / W, ry: f.ry / H }; }
+    var b = balloonOf(sp, W, H);
+    clearEllipse(ink, W, H, b.x, b.y, b.rx + 3, b.ry + 3);
   }); });
   var base = ink.slice();   /* balloons gone, leaders kept: the map the faces are read from */
   dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
-    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, sp.x * W, sp.y * H, t[0] * W, t[1] * H, Math.max(sp.rx * W, sp.ry * H) + 7); });
+    var b = balloonOf(sp, W, H);
+    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, b.x, b.y, t[0] * W, t[1] * H, Math.max(b.rx, b.ry) + 4); });
   }); });
+  placeBalloons(dg);
   return (inkCache[dg.id] = { W: W, H: H, ink: ink, base: base });
 }
 /* The white faces of the drawing (regions bounded by lines), for parts drawn touching or in front of another part:
    their outlines run into each other, but the faces stay apart. Labels per pixel, area and box per face; a face is
    "big" when it is over 2.5 % of the picture, "out" when it also reaches the picture's edge (the background). Kept
    for the current diagram only (4 MB). */
-var facesCache = { id: null, F: null }, lastWhy = '';
+var facesCache = { id: null, F: null }, lastWhy = '', BIG_DEPTH = 4;   /* a big part: faces up to 4 steps from the one the arrow points into */
 function diagramFaces(dg, c) {
   if (facesCache.id === dg.id) return facesCache.F;
   var W = c.W, H = c.H, a = c.base, n = W * H, lab = new Int32Array(n), area = [0], big = [true], out = [true], fx0 = [0], fy0 = [0], fx1 = [0], fy1 = [0], k = 0, stack = [];
@@ -776,11 +781,14 @@ function diagramFaces(dg, c) {
    fittings, decals...) is small and sits against other parts; a weldment, plate, bracket, arm, hub, wheel or hose is big */
 var HW_RE = /HHCS|HHFS|BOLT|SCREW|NUT\b|WASHER|BUSHING|SPACER|FITTING|CLIP|\bPIN\b|COTTER|ZERK|ELBOW|O-RING|CONNECTOR|PLUG|SLEEVE|DECAL|TIE\b|CLAMP|RIVET|STUD|BEARING|SEAL\b|OD X/;
 var BIG_RE = /W\.A\.|ASSEMBLY|ASSY|PLATE|FRAME|BRACKET|\bARM\b|\bHUB\b|WHEEL|SCRAPER|SHIELD|LINK|PARALLEL|STRAP|HOSE\b/;
-function facesShape(dg, c, it, comp, hw) {
-  var F = diagramFaces(dg, c), W = c.W, H = c.H, lab = F.lab, inc = {}, total = 0, queue = [], sx = null, sy = null, bigHit = false, tips = [];
+function facesShape(dg, c, it, comp, mode) {
+  /* mode: 'hw' = hardware; 'big' = a weldment or plate whose line trace is the whole assembly: the face the arrow points
+     into may be big, and only its direct small neighbours join (one level, faces only, no traced lines) */
+  var hw = mode === 'hw', big = mode === 'big';
+  var F = diagramFaces(dg, c), W = c.W, H = c.H, lab = F.lab, inc = {}, lvl = {}, total = 0, queue = [], sx = null, sy = null, bigHit = false, tips = [];
   function faceAt(x, y) {
     x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H) return 0;
-    var f = lab[y * W + x]; if (!f || F.out[f]) return 0; if (F.big[f]) { bigHit = true; return 0; } return F.area[f] >= 12 ? f : 0;   /* specks (shading) do not count */
+    var f = lab[y * W + x]; if (!f || F.out[f]) return 0; if (F.big[f] && !big) { bigHit = true; return 0; } return F.area[f] >= 12 ? f : 0;   /* specks (shading) do not count */
   }
   it.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) {
     var tx = t[0] * W, ty = t[1] * H, dx = tx - sp.x * W, dy = ty - sp.y * H, len = Math.hypot(dx, dy) || 1, f0 = 0, k, r, ddx, ddy, g;
@@ -789,16 +797,18 @@ function facesShape(dg, c, it, comp, hw) {
     var bd = Infinity;
     for (ddy = -10; ddy <= 10; ddy++) for (ddx = -10; ddx <= 10; ddx++) { var dd = ddx * ddx + ddy * ddy; if (dd > 100 || dd >= bd) continue; g = faceAt(tx + ddx, ty + ddy); if (g) { f0 = g; bd = dd; } }
     for (k = 0; k <= 25 && !f0 && !bigHit; k++) f0 = faceAt(tx + dx / len * k, ty + dy / len * k);
-    if (f0 && !inc[f0]) { inc[f0] = 1; total += F.area[f0]; queue.push(f0); if (sx === null) { sx = tx; sy = ty; } }
+    if (f0 && !inc[f0]) { inc[f0] = 1; lvl[f0] = 0; total += F.area[f0]; queue.push(f0); if (sx === null) { sx = tx; sy = ty; } }
   }); });
   if (bigHit || !queue.length) { lastWhy = bigHit ? 'tip on a big face' : 'no face at the tip'; return null; }
-  /* hardware: faces within 60 px of the tip, each up to 1500 px; anything else: within 170 px, each up to 4 x the first face */
-  var R = hw ? 60 : 170, lim = 0.03 * W * H, amax = hw ? 1500 : Math.max(4 * F.area[queue[0]], 300), g, x, y, d, f;
+  /* hardware: faces within 60 px of the tip, each up to 1500 px; big: direct neighbours up to 2.5 % each; anything else:
+     within 170 px, each up to 4 x the first face */
+  var R = hw ? 60 : big ? 400 : 170, lim = big ? 0.1 * W * H : 0.03 * W * H, amax = hw ? 1500 : big ? 0.025 * W * H : Math.max(4 * F.area[queue[0]], 300), dmax = big ? 5 : 3, g, x, y, d, f;
   while (queue.length) {
     f = queue.shift(); var nb = {};
+    if (big && lvl[f] >= BIG_DEPTH) continue;
     for (y = F.y0[f]; y <= F.y1[f]; y++) for (x = F.x0[f]; x <= F.x1[f]; x++) {
       if (lab[y * W + x] !== f) continue;
-      for (d = 1; d <= 3; d++) {
+      for (d = 1; d <= dmax; d++) {
         if (x - d >= 0) { g = lab[y * W + x - d]; if (g && g !== f) nb[g] = 1; }
         if (x + d < W) { g = lab[y * W + x + d]; if (g && g !== f) nb[g] = 1; }
         if (y - d >= 0) { g = lab[(y - d) * W + x]; if (g && g !== f) nb[g] = 1; }
@@ -807,21 +817,21 @@ function facesShape(dg, c, it, comp, hw) {
     }
     for (g in nb) {
       g = +g;
-      if (!hw && F.big[g] && !F.out[g]) { lastWhy = 'borders a big face'; return null; }   /* a facet of a big part, not a small part - the line trace decides */
+      if (!hw && !big && F.big[g] && !F.out[g]) { lastWhy = 'borders a big face'; return null; }   /* a facet of a big part, not a small part - the line trace decides */
       if (inc[g] || F.big[g] || F.area[g] < 12 || F.area[g] > amax || total + F.area[g] > lim) continue;
       if (F.x0[g] < sx - R || F.x1[g] > sx + R || F.y0[g] < sy - R || F.y1[g] > sy + R) continue;
-      inc[g] = 1; total += F.area[g]; queue.push(g);
+      inc[g] = 1; lvl[g] = lvl[f] + 1; total += F.area[g]; queue.push(g);
     }
   }
   var bx0 = W, by0 = H, bx1 = -1, by1 = -1;
   for (f in inc) { f = +f; if (F.x0[f] < bx0) bx0 = F.x0[f]; if (F.x1[f] > bx1) bx1 = F.x1[f]; if (F.y0[f] < by0) by0 = F.y0[f]; if (F.y1[f] > by1) by1 = F.y1[f]; }
   tips.forEach(function (t) { if (t[0] < bx0) bx0 = t[0]; if (t[0] > bx1) bx1 = t[0]; if (t[1] < by0) by0 = t[1]; if (t[1] > by1) by1 = t[1]; });
   var box = (bx1 - bx0 + 1) * (by1 - by0 + 1);
-  if (box > 0.015 * W * H || box < 300) { lastWhy = 'faces box ' + Math.round(box / (W * H) * 1000) / 10 + '% (' + Object.keys(inc).length + ' faces, ' + total + ' px)'; return null; }   /* not a small part after all (or just a speck): the line trace decides */
+  if (box > (big ? 0.35 : 0.015) * W * H || box < 300) { lastWhy = 'faces box ' + Math.round(box / (W * H) * 1000) / 10 + '% (' + Object.keys(inc).length + ' faces, ' + total + ' px)'; return null; }   /* not a small part after all (or just a speck): the line trace decides */
   var m = 6, x0 = Math.max(0, bx0 - m), y0 = Math.max(0, by0 - m), x1 = Math.min(W - 1, bx1 + m), y1 = Math.min(H - 1, by1 + m), bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-  /* the faces, plus the traced lines inside their box (outlines, shaded ends), holes filled */
+  /* the faces, plus (not for a big part) the traced lines inside their box (outlines, shaded ends), holes filled */
   var sil = new Uint8Array(bw * bh), q = [], p;
-  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) { p = (y + y0) * W + x + x0; f = lab[p]; if ((f && inc[f]) || comp[p]) sil[y * bw + x] = 1; }
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) { p = (y + y0) * W + x + x0; f = lab[p]; if ((f && inc[f]) || (!big && comp[p])) sil[y * bw + x] = 1; }
   for (x = 0; x < bw; x++) { if (!sil[x]) { sil[x] = 2; q.push(x); } if (!sil[(bh - 1) * bw + x]) { sil[(bh - 1) * bw + x] = 2; q.push((bh - 1) * bw + x); } }
   for (y = 0; y < bh; y++) { if (!sil[y * bw]) { sil[y * bw] = 2; q.push(y * bw); } if (!sil[y * bw + bw - 1]) { sil[y * bw + bw - 1] = 2; q.push(y * bw + bw - 1); } }
   while (q.length) {
@@ -832,7 +842,7 @@ function facesShape(dg, c, it, comp, hw) {
     if (y < bh - 1 && !sil[p + bw]) { sil[p + bw] = 2; q.push(p + bw); }
   }
   for (p = 0; p < bw * bh; p++) sil[p] = sil[p] === 2 ? 0 : 1;
-  var out = drawShape(grow(sil, bw, bh, 2), bw, bh, x0, y0); out.via = 'faces'; return out;
+  var out = drawShape(grow(sil, bw, bh, big ? 3 : 2), bw, bh, x0, y0); out.via = 'faces'; return out;
 }
 /* Hardware drawn against other parts, when the faces give nothing (nuts and washers are hatched into specks): the traced
    lines within R px of each arrow tip, holes filled. Shows the part and whatever is drawn right next to it. */
@@ -931,8 +941,13 @@ function partShape(dg, i) {
      that the ring. */
   var frac = (bx1 - bx0 + 1) * (by1 - by0 + 1) / (W * H), desc = (it.parts[0].desc || '').toUpperCase();
   if (frac > 0.2) {
-    var hw = HW_RE.test(desc), alt = BIG_RE.test(desc) ? null : facesShape(dg, c, it, comp, hw);
-    if (!alt && hw) alt = discShape(c, it, comp, /HHCS|HHFS|BOLT|SCREW|STUD|\bPIN\b|COTTER/.test(desc) ? 90 : 45);
+    var hw = HW_RE.test(desc), big = BIG_RE.test(desc), alt = null;
+    if (!big) { alt = facesShape(dg, c, it, comp, hw ? 'hw' : ''); if (!alt && hw) alt = discShape(c, it, comp, /HHCS|HHFS|BOLT|SCREW|STUD|\bPIN\b|COTTER/.test(desc) ? 90 : 45); }
+    else {   /* a plate, link or arm drawn into the assembly (126A faceplate 12, 190A upper link 11): its own faces, not the assembly;
+                a fragment (parts in front cut its faces up) -> the traced lines within 130 px of the arrow instead */
+      alt = facesShape(dg, c, it, comp, 'big');
+      if (!alt || (alt.w - 32) * (alt.h - 32) < 0.012 * W * H) { var d2 = discShape(c, it, comp, 130); if (d2) alt = d2; }
+    }
     if (alt) return (sc[i] = alt);
     if (frac > 0.35) return (sc[i] = false);
   }
@@ -1015,11 +1030,12 @@ function dimTo(i) {
   if (i < 0) { showPart('on', -1); veil.classList.remove('show'); return; }
   var it = cur.items[i], VW = 1000, VH = 1000 * cur.h / cur.w, sh = showPart('on', i);
   it.spots.forEach(function (sp) {
-    maskG.appendChild(s(sp.rect ? 'rect' : 'ellipse', sp.rect ? { x: sp.x * VW - sp.rx * VW - 10, y: sp.y * VH - sp.ry * VH - 10, width: sp.rx * VW * 2 + 20, height: sp.ry * VH * 2 + 20, rx: 6, fill: '#000' }
-      : { cx: sp.x * VW, cy: sp.y * VH, rx: sp.rx * VW + 16, ry: sp.ry * VH + 16, fill: '#000' }));
+    var b = balloonOf(sp, VW, VH);
+    maskG.appendChild(s(sp.rect ? 'rect' : 'ellipse', sp.rect ? { x: b.x - b.rx - 7, y: b.y - b.ry - 7, width: b.rx * 2 + 14, height: b.ry * 2 + 14, rx: 6, fill: '#000' }
+      : { cx: b.x, cy: b.y, rx: b.rx + 13, ry: b.ry + 13, fill: '#000' }));
     (sp.tips || []).forEach(function (t) {
       if (!sh) maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
-      var e0 = edgeOf(sp.x * VW, sp.y * VH, sp.rx * VW + 3, sp.ry * VH + 3, t[0] * VW, t[1] * VH);
+      var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH);
       maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
@@ -1030,6 +1046,55 @@ function refreshParts() {
   if (!cur || !svg) return;
   if (selIdx >= 0) dimTo(selIdx);
   if (hovIdx >= 0 && hovIdx !== selIdx) showPart('hov', hovIdx);
+}
+/* Where the ring is drawn (viewBox units, radius = the printed circle + 3): the circle fitted to the drawing (sp.fit, found
+   by fitBalloon when the ink map is made) when there is one, else the data's position. The data is a few px off on some
+   balloons, which put the number off-centre in the ring (Russ 2026-12-04). */
+function balloonOf(sp, VW, VH) {
+  var f = sp.fit;
+  return f ? { x: f.x * VW, y: f.y * VH, rx: f.rx * VW + 3, ry: f.ry * VH + 3 } : { x: sp.x * VW, y: sp.y * VH, rx: sp.rx * VW + 3, ry: sp.ry * VH + 3 };
+}
+/* The printed circle nearest the data's balloon: centre within 8 px, radius within 3 px, scored by ink on 64 points of the
+   perimeter; null when no circle is there (fewer than 60 % of the points on ink). */
+function fitBalloon(raw, W, H, cx, cy, rx, ry) {
+  var n = 64, cs = [], sn = [], best = null, bestS = -1, k;
+  for (k = 0; k < n; k++) { cs.push(Math.cos(2 * Math.PI * k / n)); sn.push(Math.sin(2 * Math.PI * k / n)); }
+  cx = Math.round(cx); cy = Math.round(cy);
+  for (var dy = -8; dy <= 8; dy++) for (var dx = -8; dx <= 8; dx++) for (var dr = -3; dr <= 3; dr++) {
+    var ax = rx + dr, ay = ry + dr, sc = 0;
+    for (k = 0; k < n; k++) { var xx = Math.round(cx + dx + ax * cs[k]), yy = Math.round(cy + dy + ay * sn[k]); if (xx >= 0 && yy >= 0 && xx < W && yy < H && raw[yy * W + xx]) sc++; }
+    var d2 = dx * dx + dy * dy;
+    if (sc > bestS || (sc === bestS && d2 < best.d2)) { bestS = sc; best = { cx: cx + dx, cy: cy + dy, rx: ax, ry: ay, d2: d2 }; }
+  }
+  if (bestS < n * 0.6) return null;
+  /* centre the ring on the number inside the circle (the box of the ink inside, clear of the circle's line), so the
+     number sits in the middle of the ring even where the drawing has it a little off the circle's centre */
+  var ix0 = W, iy0 = H, ix1 = -1, iy1 = -1, ar = best.rx * 0.72, br = best.ry * 0.72;   /* the digits sit within ~72 % of the radius; the leader's end at the rim stays out */
+  for (var yy2 = Math.max(0, Math.ceil(best.cy - br)); yy2 <= Math.min(H - 1, Math.floor(best.cy + br)); yy2++) for (var xx2 = Math.max(0, Math.ceil(best.cx - ar)); xx2 <= Math.min(W - 1, Math.floor(best.cx + ar)); xx2++) {
+    var ex = (xx2 - best.cx) / ar, ey = (yy2 - best.cy) / br;
+    if (ex * ex + ey * ey > 1 || !raw[yy2 * W + xx2]) continue;
+    if (xx2 < ix0) ix0 = xx2; if (xx2 > ix1) ix1 = xx2; if (yy2 < iy0) iy0 = yy2; if (yy2 > iy1) iy1 = yy2;
+  }
+  if (ix1 >= ix0) {   /* at most 4 px off the printed circle's centre */
+    var sx2 = Math.max(-4, Math.min(4, (ix0 + ix1) / 2 - best.cx)), sy2 = Math.max(-4, Math.min(4, (iy0 + iy1) / 2 - best.cy));
+    best.cx += sx2; best.cy += sy2;
+  }
+  return best;
+}
+/* move the drawn rings, leaders and + badges of the current diagram to the fitted circles */
+function placeBalloons(dg) {
+  if (cur !== dg || !svg) return;
+  var VW = 1000, VH = 1000 * dg.h / dg.w;
+  dg.items.forEach(function (it, i) {
+    var g = hsEls[i]; if (!g) return;
+    var bals = g.querySelectorAll('.bal'), leads = g.querySelectorAll('.lead'), pluses = g.querySelectorAll('.plus'), li = 0;
+    it.spots.forEach(function (sp, si) {
+      var b = balloonOf(sp, VW, VH), el = bals[si];
+      if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
+      (sp.tips || []).forEach(function (t) { var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); } });
+      if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
+    });
+  });
 }
 /* the point on the ellipse (cx,cy,rx,ry) in the direction of (tx,ty) */
 function edgeOf(cx, cy, rx, ry, tx, ty) {
