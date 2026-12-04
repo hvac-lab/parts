@@ -176,8 +176,12 @@ main { flex: 1; min-height: 0; overflow: auto; }
 /* a lit balloon is drawn over the printed one: opaque fill and the item number as text at the ring's centre (Russ 2026-12-04:
    "numbers in the circle are still not centered"; the drawing's own digits sit a few px off on some balloons) */
 .hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, #fff); }
-.hs .num { display: none; pointer-events: none; font-family: Arial, Helvetica, sans-serif; font-weight: 700; fill: #1f2a24; }
-.hs:hover .num, .hs:focus-visible .num, .hs.hov .num, .hs.on .num { display: block; }
+.hs .num { display: none; pointer-events: none; font-family: Arial, Helvetica, sans-serif; font-weight: 600; fill: #1f2a24; }
+.hs .num.ok, .hs:hover .num, .hs:focus-visible .num, .hs.hov .num, .hs.on .num { display: block; }
+/* at rest too (Russ 2026-12-04: "cent the number in the white circle when it is not highlighted"): once the printed circle is
+   found, a white disc with a thin dark ring covers it and the number is drawn centred; balloons without a found circle stay printed */
+.hs .cover { display: none; fill: #fff; stroke: #2a2a2a; stroke-width: 1.6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.hs .cover.ok { display: block; }
 .hs:hover .lead, .hs:focus-visible .lead, .hs.hov .lead { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
 /* the part itself is highlighted (image.part, traced from the drawing); the ring at the arrow tip only when no shape was found (.tipring) */
 .hs.tipring:hover .tip, .hs.tipring:focus-visible .tip, .hs.tipring.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
@@ -684,6 +688,7 @@ function buildOverlay(dg) {
       (sp.tips || []).forEach(function (t) { g.appendChild(s('circle', { 'class': 'tip', cx: t[0] * VW, cy: t[1] * VH, r: 24 })); });
       if (sp.rect) g.appendChild(s('rect', { 'class': 'bal', x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry, rx: 4 }));
       else {
+        g.appendChild(s('ellipse', { 'class': 'cover', 'data-si': si, cx: x, cy: y, rx: rx - 2, ry: ry - 2 }));   /* shown by placeBalloons once the printed circle is found */
         g.appendChild(s('ellipse', { 'class': 'bal', cx: x, cy: y, rx: rx, ry: ry }));
         if (!dg.keyless && it.key) { var tx = s('text', { 'class': 'num', 'data-si': si, x: x, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (ry * 1.15).toFixed(1) }); tx.textContent = it.key; g.appendChild(tx); }
       }
@@ -1177,7 +1182,8 @@ function placeBalloons(dg) {
     it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), el = bals[si];
       if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
-      var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); }
+      var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); if (sp.fit) tx.classList.add('ok'); }
+      var cv = g.querySelector('.cover[data-si="' + si + '"]'); if (cv) { cv.setAttribute('cx', b.x); cv.setAttribute('cy', b.y); cv.setAttribute('rx', b.rx - 2); cv.setAttribute('ry', b.ry - 2); if (sp.fit) cv.classList.add('ok'); }
       (sp.tips || []).forEach(function (t, k) { if (t[2] === 0) return; var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), te = arrowEnd(sp, k, VW, VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); ln.setAttribute('x2', te[0]); ln.setAttribute('y2', te[1]); } });
       if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
     });
