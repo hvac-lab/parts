@@ -246,6 +246,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .list h3 span { font-family: var(--font-body); text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12.5px; }
 .item { border-top: 1px solid var(--line); }
 .item.on { background: var(--accent-soft); box-shadow: inset 4px 0 0 var(--accent); }
+.item.hov:not(.on) { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); box-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .prow { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 16px; align-items: start; cursor: pointer; }
 .prow:hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
 .prow .badge { grid-row: 1 / span 2; margin-top: 1px; }
@@ -609,7 +610,7 @@ function renderDiagram(dg) {
   buildOverlay(dg); buildList(dg); renderSel();
   bindStage();
   layout(true);
-  setTimeout(function () { if (cur === dg && sheet) diagramInk(dg); }, 300);   /* trace the ink early, so the first hover does not wait */
+  setTimeout(function () { if (cur === dg && sheet) { diagramInk(dg); precomputeShapes(dg); } }, 300);   /* trace the ink and the shapes early, so hover does not wait */
   if (!reduce && enterMode) {
     var from = enterMode === 'up' ? 1.18 : enterMode === 'drill' ? 0.82 : 1;
     if (from !== 1) {
@@ -691,10 +692,14 @@ function buildOverlay(dg) {
     var g = e.target.closest && e.target.closest('.hs'); if (!g) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); var i = +g.getAttribute('data-i'); if (selIdx === i && drillTarget(i)) drillInto(i); else select(i); }
   });
-  svg.addEventListener('pointermove', function (e) { var g = e.target.closest('.hs'); if (g && !dragging) showTip(+g.getAttribute('data-i'), e.clientX, e.clientY); else hideTip(); });
-  svg.addEventListener('pointerleave', hideTip);
-  svg.addEventListener('pointerover', function (e) { var g = e.target.closest('.hs'); hov(g ? +g.getAttribute('data-i') : -1); });
-  svg.addEventListener('pointerleave', function () { hov(-1); });
+  /* the mouse over a balloon, its arrow tip or the part's own shape: that item lights up in the drawing and in the list */
+  svg.addEventListener('pointermove', function (e) {
+    if (dragging) { hideTip(); return; }
+    var g = e.target.closest('.hs'), i = g ? +g.getAttribute('data-i') : shapeAtClient(e.clientX, e.clientY);
+    hov(i); svg.style.cursor = i >= 0 ? 'pointer' : '';
+    if (i >= 0) showTip(i, e.clientX, e.clientY); else hideTip();
+  });
+  svg.addEventListener('pointerleave', function () { hideTip(); hov(-1); svg.style.cursor = ''; });
 }
 
 /* ---- the part itself, traced from the drawing (Russ 2026-12-04: "instead of a circle on a part, highlight the part") ----
@@ -715,7 +720,7 @@ function diagramInk(dg) {
   if (c && c.wait) { if (c.wait === img) return null; c = null; }
   if (c) return c;
   if (!img || !img.complete || !img.naturalWidth) {
-    if (img) { inkCache[dg.id] = { wait: img }; img.addEventListener('load', function () { if (inkCache[dg.id] && inkCache[dg.id].wait === img) delete inkCache[dg.id]; if (cur === dg) { diagramInk(dg); refreshParts(); } }, { once: true }); }
+    if (img) { inkCache[dg.id] = { wait: img }; img.addEventListener('load', function () { if (inkCache[dg.id] && inkCache[dg.id].wait === img) delete inkCache[dg.id]; if (cur === dg) { diagramInk(dg); refreshParts(); precomputeShapes(dg); } }, { once: true }); }
     return null;
   }
   var W = 1000, H = Math.round(1000 * dg.h / dg.w), cv = document.createElement('canvas'), px;
@@ -963,7 +968,35 @@ function drawShape(sil, bw, bh, x0, y0) {
   var mc = document.createElement('canvas'); mc.width = cw; mc.height = ch;
   var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.fillRect(0, 0, cw, ch);
   mx.shadowColor = '#000'; mx.shadowBlur = 14; mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0);
-  return { x: x0 - pad, y: y0 - pad, w: cw, h: ch, url: oc.toDataURL(), murl: mc.toDataURL() };
+  return { x: x0 - pad, y: y0 - pad, w: cw, h: ch, url: oc.toDataURL(), murl: mc.toDataURL(), hit: { sil: sil, bw: bw, bh: bh, x0: x0, y0: y0 } };
+}
+/* The part under a point of the drawing (viewBox units): the smallest traced shape whose silhouette covers it, else -1.
+   Makes the part itself a hover and click target, not just its balloon and arrow tip (Russ 2026-12-04). */
+function shapeAt(vx, vy) {
+  var sc = cur && shapeCache[cur.id]; if (!sc) return -1;
+  var best = -1, bestA = Infinity, x = Math.round(vx), y = Math.round(vy);
+  for (var k in sc) {
+    var sh = sc[k]; if (!sh || !sh.hit) continue;
+    var h = sh.hit, lx = x - h.x0, ly = y - h.y0;
+    if (lx < 0 || ly < 0 || lx >= h.bw || ly >= h.bh || !h.sil[ly * h.bw + lx]) continue;
+    if (h.bw * h.bh < bestA) { bestA = h.bw * h.bh; best = +k; }
+  }
+  return best;
+}
+function shapeAtClient(cx, cy) {
+  if (!svg || !svg.createSVGPoint) return -1;
+  var m = svg.getScreenCTM(); if (!m) return -1;
+  var pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; var v = pt.matrixTransform(m.inverse());
+  return shapeAt(v.x, v.y);
+}
+/* every item's shape, a few at a time so the page stays smooth; done right after the picture loads */
+function precomputeShapes(dg) {
+  var i = 0;
+  (function step() {
+    if (cur !== dg || !diagramInk(dg)) return;
+    var t0 = performance.now();
+    while (i < dg.items.length) { partShape(dg, i++); if (performance.now() - t0 > 25) { setTimeout(step, 0); return; } }
+  })();
 }
 function showPart(kind, i) {
   if (partEls[kind]) { partEls[kind].parentNode && partEls[kind].parentNode.removeChild(partEls[kind]); partEls[kind] = null; }
@@ -1071,7 +1104,7 @@ function bindStage() {
     if (e.target.closest('.tools, .upbtn')) return;
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     var ids = Object.keys(pts);
-    if (ids.length === 1) { var g = e.target.closest('.hs'); down = { x: e.clientX, y: e.clientY, zx: Z.x, zy: Z.y, hs: g ? +g.getAttribute('data-i') : -1, moved: false }; }
+    if (ids.length === 1) { var g = e.target.closest('.hs'); down = { x: e.clientX, y: e.clientY, zx: Z.x, zy: Z.y, hs: g ? +g.getAttribute('data-i') : shapeAtClient(e.clientX, e.clientY), moved: false }; }
     else if (ids.length === 2) { var a = pts[ids[0]], b = pts[ids[1]]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); if (down) down.moved = true; }
     sheet.classList.remove('anim');
   });
@@ -1233,6 +1266,8 @@ function hov(i) {
   if (hovIdx >= 0 && hsEls[hovIdx]) hsEls[hovIdx].classList.remove('hov');
   hovIdx = i;
   if (i >= 0 && hsEls[i]) hsEls[i].classList.add('hov');
+  $$('.item.hov', main).forEach(function (el) { el.classList.remove('hov'); });
+  if (i >= 0) { var row = $('.item[data-i="' + i + '"]', main); if (row) row.classList.add('hov'); }   /* the list row too */
   showPart('hov', i >= 0 && i !== selIdx ? i : -1);
 }
 function expand(item, open) {
