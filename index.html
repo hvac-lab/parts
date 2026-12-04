@@ -703,8 +703,12 @@ function buildOverlay(dg) {
    the ink is NOT thickened (that joined touching parts). For an item, the ink nearest its arrow tip is the seed and everything
    8-connected to it is the part; holes are filled so it reads as one shape. The shape becomes a small PNG (orange, glowing)
    laid over the drawing, and a second PNG keeps the veil off it. A part that cannot be traced (no tip, picture not readable,
-   shape over 20 % of the picture because parts are drawn touching) falls back to the old ring at the tip (class tipring).
-   The map is made once per diagram (about 0.1-0.3 s, right after the picture loads) and the shapes are kept per item. */
+   shape over 20 % of the picture because parts are drawn touching) is looked for in two more ways (Russ 2026-12-04, item 25
+   on 2940-192A "why is this a circle"): the white faces the arrow points into (facesShape: a bushing or an air bag drawn
+   against the frame), then, for hardware, the traced lines within a small disc around the tip (discShape); the catalog
+   description (HW_RE / BIG_RE) says which; a part the catalog calls big keeps the line trace up to 35 % of the picture.
+   Only then the old ring at the tip (class tipring): 28 of the 313 arrow items on 2026-12-04.
+   The map is made once per diagram (about 0.1-0.4 s, right after the picture loads) and the shapes are kept per item. */
 var inkCache = {}, shapeCache = {}, partEls = { on: null, hov: null };
 function diagramInk(dg) {
   var c = inkCache[dg.id], img = $('img', sheet);
@@ -727,11 +731,134 @@ function diagramInk(dg) {
   }
   var raw = ink.slice();
   dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
-    var x = sp.x * W, y = sp.y * H;
-    if (!sp.rect) clearEllipse(ink, W, H, x, y, sp.rx * W + 6, sp.ry * H + 6);
-    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, x, y, t[0] * W, t[1] * H, Math.max(sp.rx * W, sp.ry * H) + 7); });
+    if (!sp.rect) clearEllipse(ink, W, H, sp.x * W, sp.y * H, sp.rx * W + 6, sp.ry * H + 6);
   }); });
-  return (inkCache[dg.id] = { W: W, H: H, ink: ink });
+  var base = ink.slice();   /* balloons gone, leaders kept: the map the faces are read from */
+  dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
+    (sp.tips || []).forEach(function (t) { eraseLeader(ink, raw, W, H, sp.x * W, sp.y * H, t[0] * W, t[1] * H, Math.max(sp.rx * W, sp.ry * H) + 7); });
+  }); });
+  return (inkCache[dg.id] = { W: W, H: H, ink: ink, base: base });
+}
+/* The white faces of the drawing (regions bounded by lines), for parts drawn touching or in front of another part:
+   their outlines run into each other, but the faces stay apart. Labels per pixel, area and box per face; a face is
+   "big" when it is over 2.5 % of the picture, "out" when it also reaches the picture's edge (the background). Kept
+   for the current diagram only (4 MB). */
+var facesCache = { id: null, F: null }, lastWhy = '';
+function diagramFaces(dg, c) {
+  if (facesCache.id === dg.id) return facesCache.F;
+  var W = c.W, H = c.H, a = c.base, n = W * H, lab = new Int32Array(n), area = [0], big = [true], out = [true], fx0 = [0], fy0 = [0], fx1 = [0], fy1 = [0], k = 0, stack = [];
+  for (var p = 0; p < n; p++) {
+    if (a[p] || lab[p]) continue;
+    k++; var cnt = 0, border = false, x0 = W, y0 = H, x1 = -1, y1 = -1; lab[p] = k; stack.push(p);
+    while (stack.length) {
+      var q = stack.pop(), x = q % W, y = (q - x) / W; cnt++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (!x || !y || x === W - 1 || y === H - 1) border = true;
+      if (x > 0 && !a[q - 1] && !lab[q - 1]) { lab[q - 1] = k; stack.push(q - 1); }
+      if (x < W - 1 && !a[q + 1] && !lab[q + 1]) { lab[q + 1] = k; stack.push(q + 1); }
+      if (y > 0 && !a[q - W] && !lab[q - W]) { lab[q - W] = k; stack.push(q - W); }
+      if (y < H - 1 && !a[q + W] && !lab[q + W]) { lab[q + W] = k; stack.push(q + W); }
+    }
+    area.push(cnt); big.push(cnt > 0.025 * n); out.push(border && cnt > 0.025 * n); fx0.push(x0); fy0.push(y0); fx1.push(x1); fy1.push(y1);
+  }
+  facesCache = { id: dg.id, F: { lab: lab, area: area, big: big, out: out, x0: fx0, y0: fy0, x1: fx1, y1: fy1 } };
+  return facesCache.F;
+}
+/* A small part drawn against a bigger one: the face the arrow points into, plus the neighbouring faces (across a line of
+   up to 3 px) that are small, within 170 px of the tip and 4 % of the picture in all. The arrow running into a big face
+   that is not the background means a big part: null, the caller keeps the line trace. */
+/* what the catalog calls the part decides how its shape is looked for: hardware (bolts, nuts, washers, bushings, pins,
+   fittings, decals...) is small and sits against other parts; a weldment, plate, bracket, arm, hub, wheel or hose is big */
+var HW_RE = /HHCS|HHFS|BOLT|SCREW|NUT\b|WASHER|BUSHING|SPACER|FITTING|CLIP|\bPIN\b|COTTER|ZERK|ELBOW|O-RING|CONNECTOR|PLUG|SLEEVE|DECAL|TIE\b|CLAMP|RIVET|STUD|BEARING|SEAL\b|OD X/;
+var BIG_RE = /W\.A\.|ASSEMBLY|ASSY|PLATE|FRAME|BRACKET|\bARM\b|\bHUB\b|WHEEL|SCRAPER|SHIELD|LINK|PARALLEL|STRAP|HOSE\b/;
+function facesShape(dg, c, it, comp, hw) {
+  var F = diagramFaces(dg, c), W = c.W, H = c.H, lab = F.lab, inc = {}, total = 0, queue = [], sx = null, sy = null, bigHit = false, tips = [];
+  function faceAt(x, y) {
+    x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H) return 0;
+    var f = lab[y * W + x]; if (!f || F.out[f]) return 0; if (F.big[f]) { bigHit = true; return 0; } return F.area[f] >= 12 ? f : 0;   /* specks (shading) do not count */
+  }
+  it.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) {
+    var tx = t[0] * W, ty = t[1] * H, dx = tx - sp.x * W, dy = ty - sp.y * H, len = Math.hypot(dx, dy) || 1, f0 = 0, k, r, ddx, ddy, g;
+    tips.push([Math.round(tx), Math.round(ty)]);
+    /* the nearest small face within 10 px of the tip (the tip often sits on the part's shaded end), else along the arrow */
+    var bd = Infinity;
+    for (ddy = -10; ddy <= 10; ddy++) for (ddx = -10; ddx <= 10; ddx++) { var dd = ddx * ddx + ddy * ddy; if (dd > 100 || dd >= bd) continue; g = faceAt(tx + ddx, ty + ddy); if (g) { f0 = g; bd = dd; } }
+    for (k = 0; k <= 25 && !f0 && !bigHit; k++) f0 = faceAt(tx + dx / len * k, ty + dy / len * k);
+    if (f0 && !inc[f0]) { inc[f0] = 1; total += F.area[f0]; queue.push(f0); if (sx === null) { sx = tx; sy = ty; } }
+  }); });
+  if (bigHit || !queue.length) { lastWhy = bigHit ? 'tip on a big face' : 'no face at the tip'; return null; }
+  /* hardware: faces within 60 px of the tip, each up to 1500 px; anything else: within 170 px, each up to 4 x the first face */
+  var R = hw ? 60 : 170, lim = 0.03 * W * H, amax = hw ? 1500 : Math.max(4 * F.area[queue[0]], 300), g, x, y, d, f;
+  while (queue.length) {
+    f = queue.shift(); var nb = {};
+    for (y = F.y0[f]; y <= F.y1[f]; y++) for (x = F.x0[f]; x <= F.x1[f]; x++) {
+      if (lab[y * W + x] !== f) continue;
+      for (d = 1; d <= 3; d++) {
+        if (x - d >= 0) { g = lab[y * W + x - d]; if (g && g !== f) nb[g] = 1; }
+        if (x + d < W) { g = lab[y * W + x + d]; if (g && g !== f) nb[g] = 1; }
+        if (y - d >= 0) { g = lab[(y - d) * W + x]; if (g && g !== f) nb[g] = 1; }
+        if (y + d < H) { g = lab[(y + d) * W + x]; if (g && g !== f) nb[g] = 1; }
+      }
+    }
+    for (g in nb) {
+      g = +g;
+      if (!hw && F.big[g] && !F.out[g]) { lastWhy = 'borders a big face'; return null; }   /* a facet of a big part, not a small part - the line trace decides */
+      if (inc[g] || F.big[g] || F.area[g] < 12 || F.area[g] > amax || total + F.area[g] > lim) continue;
+      if (F.x0[g] < sx - R || F.x1[g] > sx + R || F.y0[g] < sy - R || F.y1[g] > sy + R) continue;
+      inc[g] = 1; total += F.area[g]; queue.push(g);
+    }
+  }
+  var bx0 = W, by0 = H, bx1 = -1, by1 = -1;
+  for (f in inc) { f = +f; if (F.x0[f] < bx0) bx0 = F.x0[f]; if (F.x1[f] > bx1) bx1 = F.x1[f]; if (F.y0[f] < by0) by0 = F.y0[f]; if (F.y1[f] > by1) by1 = F.y1[f]; }
+  tips.forEach(function (t) { if (t[0] < bx0) bx0 = t[0]; if (t[0] > bx1) bx1 = t[0]; if (t[1] < by0) by0 = t[1]; if (t[1] > by1) by1 = t[1]; });
+  var box = (bx1 - bx0 + 1) * (by1 - by0 + 1);
+  if (box > 0.015 * W * H || box < 300) { lastWhy = 'faces box ' + Math.round(box / (W * H) * 1000) / 10 + '% (' + Object.keys(inc).length + ' faces, ' + total + ' px)'; return null; }   /* not a small part after all (or just a speck): the line trace decides */
+  var m = 6, x0 = Math.max(0, bx0 - m), y0 = Math.max(0, by0 - m), x1 = Math.min(W - 1, bx1 + m), y1 = Math.min(H - 1, by1 + m), bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  /* the faces, plus the traced lines inside their box (outlines, shaded ends), holes filled */
+  var sil = new Uint8Array(bw * bh), q = [], p;
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) { p = (y + y0) * W + x + x0; f = lab[p]; if ((f && inc[f]) || comp[p]) sil[y * bw + x] = 1; }
+  for (x = 0; x < bw; x++) { if (!sil[x]) { sil[x] = 2; q.push(x); } if (!sil[(bh - 1) * bw + x]) { sil[(bh - 1) * bw + x] = 2; q.push((bh - 1) * bw + x); } }
+  for (y = 0; y < bh; y++) { if (!sil[y * bw]) { sil[y * bw] = 2; q.push(y * bw); } if (!sil[y * bw + bw - 1]) { sil[y * bw + bw - 1] = 2; q.push(y * bw + bw - 1); } }
+  while (q.length) {
+    p = q.pop(); x = p % bw; y = (p - x) / bw;
+    if (x > 0 && !sil[p - 1]) { sil[p - 1] = 2; q.push(p - 1); }
+    if (x < bw - 1 && !sil[p + 1]) { sil[p + 1] = 2; q.push(p + 1); }
+    if (y > 0 && !sil[p - bw]) { sil[p - bw] = 2; q.push(p - bw); }
+    if (y < bh - 1 && !sil[p + bw]) { sil[p + bw] = 2; q.push(p + bw); }
+  }
+  for (p = 0; p < bw * bh; p++) sil[p] = sil[p] === 2 ? 0 : 1;
+  var out = drawShape(grow(sil, bw, bh, 2), bw, bh, x0, y0); out.via = 'faces'; return out;
+}
+/* Hardware drawn against other parts, when the faces give nothing (nuts and washers are hatched into specks): the traced
+   lines within R px of each arrow tip, holes filled. Shows the part and whatever is drawn right next to it. */
+function discShape(c, it, comp, R) {
+  var W = c.W, H = c.H, tips = [], bx0 = W, by0 = H, bx1 = -1, by1 = -1, x, y, p, n = 0;
+  it.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) { tips.push([t[0] * W, t[1] * H]); }); });
+  tips.forEach(function (t) { bx0 = Math.min(bx0, t[0] - R); bx1 = Math.max(bx1, t[0] + R); by0 = Math.min(by0, t[1] - R); by1 = Math.max(by1, t[1] + R); });
+  var x0 = Math.max(0, Math.floor(bx0)), y0 = Math.max(0, Math.floor(by0)), x1 = Math.min(W - 1, Math.ceil(bx1)), y1 = Math.min(H - 1, Math.ceil(by1)), bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  var sil = new Uint8Array(bw * bh), q = [];
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) {
+    p = (y + y0) * W + x + x0; if (!comp[p]) continue;
+    for (var k = 0; k < tips.length; k++) { var dx = x + x0 - tips[k][0], dy = y + y0 - tips[k][1]; if (dx * dx + dy * dy <= R * R) { sil[y * bw + x] = 1; n++; break; } }
+  }
+  if (n < 60) return null;
+  for (x = 0; x < bw; x++) { if (!sil[x]) { sil[x] = 2; q.push(x); } if (!sil[(bh - 1) * bw + x]) { sil[(bh - 1) * bw + x] = 2; q.push((bh - 1) * bw + x); } }
+  for (y = 0; y < bh; y++) { if (!sil[y * bw]) { sil[y * bw] = 2; q.push(y * bw); } if (!sil[y * bw + bw - 1]) { sil[y * bw + bw - 1] = 2; q.push(y * bw + bw - 1); } }
+  while (q.length) {
+    p = q.pop(); x = p % bw; y = (p - x) / bw;
+    if (x > 0 && !sil[p - 1]) { sil[p - 1] = 2; q.push(p - 1); }
+    if (x < bw - 1 && !sil[p + 1]) { sil[p + 1] = 2; q.push(p + 1); }
+    if (y > 0 && !sil[p - bw]) { sil[p - bw] = 2; q.push(p - bw); }
+    if (y < bh - 1 && !sil[p + bw]) { sil[p + bw] = 2; q.push(p + bw); }
+  }
+  for (p = 0; p < bw * bh; p++) sil[p] = sil[p] === 2 ? 0 : 1;
+  var out = drawShape(grow(sil, bw, bh, 1), bw, bh, x0, y0); out.via = 'disc'; return out;
+}
+function grow(a, w, h, r) {
+  var t = new Uint8Array(w * h), o = new Uint8Array(w * h), x, y, k;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { if (!a[y * w + x]) continue; for (k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) t[y * w + k] = 1; }
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { if (!t[y * w + x]) continue; for (k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) o[k * w + x] = 1; }
+  return o;
 }
 function clearEllipse(a, W, H, x, y, rx, ry) {
   var x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(W - 1, Math.ceil(x + rx)), y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(H - 1, Math.ceil(y + ry));
@@ -792,8 +919,18 @@ function partShape(dg, i) {
       if (cnt - n0 >= 60) break;   /* a speck (left-over of the arrowhead): look for the next ink */
     }
   });
-  /* nothing found, or the "part" is most of the picture (parts drawn touching each other, a photo-like picture): the ring instead */
-  if (cnt < 60 || cnt >= cap || (bx1 - bx0 + 1) * (by1 - by0 + 1) > 0.2 * W * H) return (sc[i] = false);
+  /* nothing found, or the ink is most of the picture (a photo-like picture): the ring instead */
+  if (cnt < 60 || cnt >= cap) return (sc[i] = false);
+  /* a shape over 20 % of the picture: parts drawn touching each other. A part the catalog calls big keeps the line
+     trace up to 35 %; any other is read from the faces instead; without a face shape the line trace up to 35 %; beyond
+     that the ring. */
+  var frac = (bx1 - bx0 + 1) * (by1 - by0 + 1) / (W * H), desc = (it.parts[0].desc || '').toUpperCase();
+  if (frac > 0.2) {
+    var hw = HW_RE.test(desc), alt = BIG_RE.test(desc) ? null : facesShape(dg, c, it, comp, hw);
+    if (!alt && hw) alt = discShape(c, it, comp, /HHCS|HHFS|BOLT|SCREW|STUD|\bPIN\b|COTTER/.test(desc) ? 90 : 45);
+    if (alt) return (sc[i] = alt);
+    if (frac > 0.35) return (sc[i] = false);
+  }
   /* fill holes: whatever the outside cannot reach inside the box is part of the shape */
   var m = 2, x0 = Math.max(0, bx0 - m), y0 = Math.max(0, by0 - m), x1 = Math.min(W - 1, bx1 + m), y1 = Math.min(H - 1, by1 + m), bw = x1 - x0 + 1, bh = y1 - y0 + 1;
   var sil = new Uint8Array(bw * bh), q = [];
@@ -807,11 +944,15 @@ function partShape(dg, i) {
     if (y > 0 && !sil[p - bw]) { sil[p - bw] = 2; q.push(p - bw); }
     if (y < bh - 1 && !sil[p + bw]) { sil[p + bw] = 2; q.push(p + bw); }
   }
-  /* draw: orange shape with a glow (the part), and black on white (the veil's mask) */
-  var pad = 16, cw = bw + 2 * pad, ch = bh + 2 * pad;
+  for (p = 0; p < bw * bh; p++) sil[p] = sil[p] === 2 ? 0 : 1;
+  return (sc[i] = drawShape(sil, bw, bh, x0, y0));
+}
+/* draw: orange shape with a glow (the part), and black on white (the veil's mask); sil = 1 where the part is */
+function drawShape(sil, bw, bh, x0, y0) {
+  var pad = 16, cw = bw + 2 * pad, ch = bh + 2 * pad, x, y;
   var tc = document.createElement('canvas'); tc.width = cw; tc.height = ch;
   var tx = tc.getContext('2d'), id = tx.createImageData(cw, ch), d = id.data;
-  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (sil[y * bw + x] !== 2) { var k = ((y + pad) * cw + x + pad) * 4; d[k] = 226; d[k + 1] = 87; d[k + 2] = 10; d[k + 3] = 255; }
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (sil[y * bw + x]) { var k = ((y + pad) * cw + x + pad) * 4; d[k] = 226; d[k + 1] = 87; d[k + 2] = 10; d[k + 3] = 255; }
   tx.putImageData(id, 0, 0);
   var oc = document.createElement('canvas'); oc.width = cw; oc.height = ch;
   var ox = oc.getContext('2d');
@@ -822,7 +963,7 @@ function partShape(dg, i) {
   var mc = document.createElement('canvas'); mc.width = cw; mc.height = ch;
   var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.fillRect(0, 0, cw, ch);
   mx.shadowColor = '#000'; mx.shadowBlur = 14; mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0); mx.drawImage(tb, 0, 0);
-  return (sc[i] = { x: x0 - pad, y: y0 - pad, w: cw, h: ch, url: oc.toDataURL(), murl: mc.toDataURL() });
+  return { x: x0 - pad, y: y0 - pad, w: cw, h: ch, url: oc.toDataURL(), murl: mc.toDataURL() };
 }
 function showPart(kind, i) {
   if (partEls[kind]) { partEls[kind].parentNode && partEls[kind].parentNode.removeChild(partEls[kind]); partEls[kind] = null; }
