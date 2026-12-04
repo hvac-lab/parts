@@ -1066,20 +1066,10 @@ function fitBalloon(raw, W, H, cx, cy, rx, ry) {
     var d2 = dx * dx + dy * dy;
     if (sc > bestS || (sc === bestS && d2 < best.d2)) { bestS = sc; best = { cx: cx + dx, cy: cy + dy, rx: ax, ry: ay, d2: d2 }; }
   }
-  if (bestS < n * 0.6) return null;
-  /* centre the ring on the number inside the circle (the box of the ink inside, clear of the circle's line), so the
-     number sits in the middle of the ring even where the drawing has it a little off the circle's centre */
-  var ix0 = W, iy0 = H, ix1 = -1, iy1 = -1, ar = best.rx * 0.72, br = best.ry * 0.72;   /* the digits sit within ~72 % of the radius; the leader's end at the rim stays out */
-  for (var yy2 = Math.max(0, Math.ceil(best.cy - br)); yy2 <= Math.min(H - 1, Math.floor(best.cy + br)); yy2++) for (var xx2 = Math.max(0, Math.ceil(best.cx - ar)); xx2 <= Math.min(W - 1, Math.floor(best.cx + ar)); xx2++) {
-    var ex = (xx2 - best.cx) / ar, ey = (yy2 - best.cy) / br;
-    if (ex * ex + ey * ey > 1 || !raw[yy2 * W + xx2]) continue;
-    if (xx2 < ix0) ix0 = xx2; if (xx2 > ix1) ix1 = xx2; if (yy2 < iy0) iy0 = yy2; if (yy2 > iy1) iy1 = yy2;
-  }
-  if (ix1 >= ix0) {   /* at most 4 px off the printed circle's centre */
-    var sx2 = Math.max(-4, Math.min(4, (ix0 + ix1) / 2 - best.cx)), sy2 = Math.max(-4, Math.min(4, (iy0 + iy1) / 2 - best.cy));
-    best.cx += sx2; best.cy += sy2;
-  }
-  return best;
+  /* the ring stays concentric with the printed circle; the number inside sits where the drawing has it (centring the ring
+     on the digits was tried on 2026-12-04 and taken back: on 2940-003B balloon 6 the digit is 4 px left of the circle's
+     centre, and the ring then no longer matched the circle, Russ: "The highlight over the circle doesn't match") */
+  return bestS >= n * 0.6 ? best : null;
 }
 /* move the drawn rings, leaders and + badges of the current diagram to the fitted circles */
 function placeBalloons(dg) {
