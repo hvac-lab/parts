@@ -185,10 +185,15 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .hs:hover .lead, .hs:focus-visible .lead, .hs.hov .lead { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
 /* the part itself is highlighted (image.part, traced from the drawing); the ring at the arrow tip only when no shape was found (.tipring) */
 .hs.tipring:hover .tip, .hs.tipring:focus-visible .tip, .hs.tipring.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
-.hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, #fff); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+/* the selected balloon keeps its size (Russ 2026-12-04: "I don't like the bubble with the number in it to get bigger") */
+.hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, #fff); }
 .hs.on .lead { stroke: var(--hl); stroke-width: 3; }
-.hs.on.tipring .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
-@keyframes pulse { 50% { transform: scale(1.18); } }
+.hs.on.tipring .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); }
+/* mates: a bolt's nuts and a nut's bolts (same thread size in the same diagram) light up with it, a little lighter */
+.hs.mate .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, #fff); }
+.hs.mate .num { display: block; }
+.sheet svg image.part.mate { opacity: .5; }
+.item.mate:not(.on) { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); box-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .sheet svg image.part { pointer-events: none; }
 .sheet svg image.part.hov { opacity: .55; }
 .sheet svg image.part.on { animation: glow 1.6s ease-in-out infinite; }
@@ -1119,7 +1124,47 @@ function showPart(kind, i) {
   });
   return sh;
 }
-/* the veil: everything but item i dimmed; the part's own shape, its balloon and the leader stay bright */
+/* Mates (Russ 2026-12-04: "figure out the corresponding nut to a bolt, and highlight the nut if I mouse over the bolt, nut,
+   or the right side part"): the thread size in the catalog description ("1/2-13" in "1/2-13 X 3-1/2 HHCS" and "1/2-13 LOCK
+   HEX NUT", also "3/8 - 16", "5/16-18", "1 - 14") pairs a bolt with the nuts of the same thread in the same diagram, and a
+   nut with its bolts. Washers are not paired. */
+var FRAC = { '½': '1/2', '¼': '1/4', '¾': '3/4', '⅜': '3/8', '⅝': '5/8', '⅛': '1/8', '⅞': '7/8' };
+function threadOf(desc) {
+  var m = /(\d+\/\d+|[½¼¾⅜⅝⅛⅞]|\d+(?:\.\d+)?)\s*[”"″]?\s*[-–]\s*(\d{1,2})(?!\/)\b/.exec(desc || '');
+  return m ? (FRAC[m[1]] || m[1]) + '-' + m[2] : null;
+}
+var BOLT_RE = /HHCS|HHFS|CARRIAGE|\bBOLT\b|\bSTUD\b|SET SCREW|\bSCREW\b/, NUT_RE = /\bNUT\b/;
+function matesOf(dg, i) {
+  if (!dg._mates) {
+    dg._mates = {};
+    var info = dg.items.map(function (it) { var d = (it.parts[0] && it.parts[0].desc || '').toUpperCase(); return { t: threadOf(d), bolt: BOLT_RE.test(d), nut: NUT_RE.test(d) }; });
+    dg.items.forEach(function (it, a) {
+      var ia = info[a]; if (!ia.t || !(ia.bolt || ia.nut)) return;
+      var list = [];
+      dg.items.forEach(function (o, b) { var ib = info[b]; if (b !== a && ib.t === ia.t && ((ia.bolt && ib.nut) || (ia.nut && ib.bolt))) list.push(b); });
+      if (list.length) dg._mates[a] = list;
+    });
+  }
+  return dg._mates[i] || [];
+}
+var mateEls = [], mateIdx = [];
+function showMates(i) {
+  mateEls.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); }); mateEls = [];
+  mateIdx.forEach(function (j) { if (hsEls[j]) hsEls[j].classList.remove('mate'); var r = $('.item[data-i="' + j + '"]', main); if (r) r.classList.remove('mate'); }); mateIdx = [];
+  if (i < 0 || !cur || !svg) return;
+  matesOf(cur, i).forEach(function (j) {
+    if (!hsEls[j]) return;
+    mateIdx.push(j); hsEls[j].classList.add('mate');
+    var r = $('.item[data-i="' + j + '"]', main); if (r) r.classList.add('mate');
+    var sh = partShape(cur, j); if (!sh) return;
+    [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) {
+      var im = s('image', { 'class': 'part mate', x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.url });
+      var tr = copyTransform(sh, cp); if (tr) im.setAttribute('transform', tr);
+      svg.insertBefore(im, veil.nextSibling); mateEls.push(im);
+    });
+  });
+}
+/* the veil: everything but item i dimmed; the part's own shape, its balloon, the leader and its mates stay bright */
 function dimTo(i) {
   while (maskG.firstChild) maskG.removeChild(maskG.firstChild);
   if (i < 0) { showPart('on', -1); veil.classList.remove('show'); return; }
@@ -1136,10 +1181,17 @@ function dimTo(i) {
       maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: te[0], y2: te[1], stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
-  if (sh) [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) {
-    var mi = s('image', { x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl });
-    var tr = copyTransform(sh, cp); if (tr) mi.setAttribute('transform', tr);
-    maskG.appendChild(mi);
+  function keepBright(shx) {
+    [{ dx: 0, dy: 0 }].concat(shx.copies || []).forEach(function (cp) {
+      var mi = s('image', { x: shx.x + cp.dx, y: shx.y + cp.dy, width: shx.w, height: shx.h, preserveAspectRatio: 'none', href: shx.murl });
+      var tr = copyTransform(shx, cp); if (tr) mi.setAttribute('transform', tr);
+      maskG.appendChild(mi);
+    });
+  }
+  if (sh) keepBright(sh);
+  matesOf(cur, i).forEach(function (j) {   /* the mates stay bright too */
+    cur.items[j].spots.forEach(function (sp) { var b = balloonOf(sp, VW, VH); maskG.appendChild(s('ellipse', { cx: b.x, cy: b.y, rx: b.rx + 13, ry: b.ry + 13, fill: '#000' })); });
+    var shj = partShape(cur, j); if (shj) keepBright(shj);
   });
   veil.classList.toggle('show', it.spots.length > 0);
 }
@@ -1321,6 +1373,7 @@ function select(i, pan) {
   $$('.item.on', main).forEach(function (el) { el.classList.remove('on'); });
   selIdx = i;
   dimTo(i);
+  showMates(i);
   if (hovIdx === i) showPart('hov', -1);
   if (i >= 0) {
     if (hsEls[i]) { hsEls[i].classList.add('on'); svg.appendChild(hsEls[i]); }
@@ -1448,6 +1501,7 @@ function hov(i, fromDrawing) {
   $$('.item.hov', main).forEach(function (el) { el.classList.remove('hov'); });
   if (i >= 0) { var row = $('.item[data-i="' + i + '"]', main); if (row) { row.classList.add('hov'); if (fromDrawing) revealRow(row, true); } }   /* the list row too, scrolled into view */
   showPart('hov', i >= 0 && i !== selIdx ? i : -1);
+  showMates(i >= 0 ? i : selIdx);   /* the hovered item's mates, else the selected item's */
 }
 function expand(item, open) {
   var o = $('.opts', item), b = $('[data-more]', item); if (!o || !b) return;
