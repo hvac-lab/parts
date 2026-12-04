@@ -173,11 +173,15 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .hs .bal { fill: transparent; stroke: transparent; stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: all; }
 .hs .tip { fill: transparent; stroke: transparent; stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: all; }
 .hs .lead { stroke: transparent; stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; fill: none; }
-.hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, transparent); }
+/* a lit balloon is drawn over the printed one: opaque fill and the item number as text at the ring's centre (Russ 2026-12-04:
+   "numbers in the circle are still not centered"; the drawing's own digits sit a few px off on some balloons) */
+.hs:hover .bal, .hs:focus-visible .bal, .hs.hov .bal { stroke: var(--hl); fill: color-mix(in srgb, var(--hl) 20%, #fff); }
+.hs .num { display: none; pointer-events: none; font-family: Arial, Helvetica, sans-serif; font-weight: 700; fill: #1f2a24; }
+.hs:hover .num, .hs:focus-visible .num, .hs.hov .num, .hs.on .num { display: block; }
 .hs:hover .lead, .hs:focus-visible .lead, .hs.hov .lead { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
 /* the part itself is highlighted (image.part, traced from the drawing); the ring at the arrow tip only when no shape was found (.tipring) */
 .hs.tipring:hover .tip, .hs.tipring:focus-visible .tip, .hs.tipring.hov .tip { stroke: color-mix(in srgb, var(--hl) 70%, transparent); }
-.hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.hs.on .bal { stroke: var(--hl); stroke-width: 4.5; fill: color-mix(in srgb, var(--hl) 40%, #fff); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 .hs.on .lead { stroke: var(--hl); stroke-width: 3; }
 .hs.on.tipring .tip { stroke: var(--hl); stroke-width: 3; fill: color-mix(in srgb, var(--hl) 14%, transparent); animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes pulse { 50% { transform: scale(1.18); } }
@@ -669,7 +673,7 @@ function buildOverlay(dg) {
     if (!it.spots.length) { hsEls.push(null); return; }
     var p0 = it.parts[0], drill = it.parts.some(function (p) { return p.drill; });
     var g = s('g', { 'class': 'hs', 'data-i': i, tabindex: 0, role: 'button', 'aria-label': (dg.keyless ? '' : 'Item ' + it.key + ': ') + (p0.pn || p0.ref || '') + ' ' + p0.desc });
-    it.spots.forEach(function (sp) {
+    it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), x = b.x, y = b.y, rx = b.rx, ry = b.ry;
       (sp.tips || []).forEach(function (t) {
         var e0 = edgeOf(x, y, rx, ry, t[0] * VW, t[1] * VH);   /* the line starts at the ring's edge, nothing inside the balloon (Russ 2026-12-04) */
@@ -677,7 +681,10 @@ function buildOverlay(dg) {
       });
       (sp.tips || []).forEach(function (t) { g.appendChild(s('circle', { 'class': 'tip', cx: t[0] * VW, cy: t[1] * VH, r: 24 })); });
       if (sp.rect) g.appendChild(s('rect', { 'class': 'bal', x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry, rx: 4 }));
-      else g.appendChild(s('ellipse', { 'class': 'bal', cx: x, cy: y, rx: rx, ry: ry }));
+      else {
+        g.appendChild(s('ellipse', { 'class': 'bal', cx: x, cy: y, rx: rx, ry: ry }));
+        if (!dg.keyless && it.key) { var tx = s('text', { 'class': 'num', 'data-si': si, x: x, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (ry * 1.15).toFixed(1) }); tx.textContent = it.key; g.appendChild(tx); }
+      }
       if (drill) {
         var pr = 8.5, pg = s('g', { 'class': 'plus', transform: 'translate(' + (x + rx * 0.74) + ' ' + (y - ry * 0.74) + ')' });
         pg.appendChild(s('circle', { cx: 0, cy: 0, r: pr }));
@@ -714,7 +721,7 @@ function buildOverlay(dg) {
    description (HW_RE / BIG_RE) says which; a part the catalog calls big keeps the line trace up to 35 % of the picture.
    Only then the old ring at the tip (class tipring): 28 of the 313 arrow items on 2026-12-04.
    The map is made once per diagram (about 0.1-0.4 s, right after the picture loads) and the shapes are kept per item. */
-var inkCache = {}, shapeCache = {}, partEls = { on: null, hov: null };
+var inkCache = {}, shapeCache = {}, partEls = { on: [], hov: [] };
 function diagramInk(dg) {
   var c = inkCache[dg.id], img = $('img', sheet);
   if (c && c.wait) { if (c.wait === img) return null; c = null; }
@@ -911,7 +918,13 @@ function nearestInk(ink, skip, W, H, x, y, R) {
   }
   return bd <= R * R ? best : -1;
 }
+/* the shape of item i, plus (qty 2 or more, one arrow) the other copies of it found in the drawing */
 function partShape(dg, i) {
+  var sh = partShape0(dg, i);
+  if (sh && !sh.copiesDone) { sh.copiesDone = true; try { sh.copies = findCopies(diagramInk(dg), dg, i, sh); } catch (e) { sh.copies = []; } }
+  return sh;
+}
+function partShape0(dg, i) {
   var sc = shapeCache[dg.id] || (shapeCache[dg.id] = {}); if (i in sc) return sc[i];
   var c = diagramInk(dg); if (!c) return null;
   if (c.bad) return (sc[i] = false);
@@ -940,8 +953,9 @@ function partShape(dg, i) {
      trace up to 35 %; any other is read from the faces instead; without a face shape the line trace up to 35 %; beyond
      that the ring. */
   var frac = (bx1 - bx0 + 1) * (by1 - by0 + 1) / (W * H), desc = (it.parts[0].desc || '').toUpperCase();
-  if (frac > 0.2) {
-    var hw = HW_RE.test(desc), big = BIG_RE.test(desc), alt = null;
+  var hw = HW_RE.test(desc), big = BIG_RE.test(desc);
+  if (frac > (hw ? 0.025 : 0.2)) {   /* hardware is small: a trace over 2.5 % ran into another part (003B nut 7 lit the mount assembly) */
+    var alt = null;
     if (!big) { alt = facesShape(dg, c, it, comp, hw ? 'hw' : ''); if (!alt && hw) alt = discShape(c, it, comp, /HHCS|HHFS|BOLT|SCREW|STUD|\bPIN\b|COTTER/.test(desc) ? 90 : 45); }
     else {   /* a plate, link or arm drawn into the assembly (126A faceplate 12, 190A upper link 11): its own faces, not the assembly;
                 a fragment (parts in front cut its faces up) -> the traced lines within 130 px of the arrow instead */
@@ -992,11 +1006,58 @@ function shapeAt(vx, vy) {
   var best = -1, bestA = Infinity, x = Math.round(vx), y = Math.round(vy);
   for (var k in sc) {
     var sh = sc[k]; if (!sh || !sh.hit) continue;
-    var h = sh.hit, lx = x - h.x0, ly = y - h.y0;
-    if (lx < 0 || ly < 0 || lx >= h.bw || ly >= h.bh || !h.sil[ly * h.bw + lx]) continue;
-    if (h.bw * h.bh < bestA) { bestA = h.bw * h.bh; best = +k; }
+    var h = sh.hit, offs = [{ dx: 0, dy: 0 }].concat(sh.copies || []);
+    for (var o = 0; o < offs.length; o++) {
+      var lx = x - h.x0 - offs[o].dx, ly = y - h.y0 - offs[o].dy;
+      if (lx < 0 || ly < 0 || lx >= h.bw || ly >= h.bh || !h.sil[ly * h.bw + lx]) continue;
+      if (h.bw * h.bh < bestA) { bestA = h.bw * h.bh; best = +k; }
+    }
   }
   return best;
+}
+/* The other copies of a part (qty 2 or more, fewer arrows than that): the part's own ink, inside its silhouette, is
+   slid over the whole ink map (step 3, every 3rd ink pixel) and placed where at least 80 % of it lands on ink and the
+   ink there is at least 60 % the part's; not at another item's arrow, not on itself, at most qty - 1. Only for shapes
+   up to 2 % of the picture (hardware drawn several times the same way, Russ 2026-12-04: "If it is qty2, both should
+   highlight"). */
+function findCopies(c, dg, i, sh) {
+  if (!c || !c.ink || !sh.hit) return [];
+  var it = dg.items[i], qty = +((it.parts[0] || {}).qty) || 1, tips = 0;
+  it.spots.forEach(function (sp) { tips += (sp.tips || []).length; });
+  if (qty < 2 || qty > 12 || tips >= qty) return [];
+  var W = c.W, H = c.H, ink = c.ink, h = sh.hit, bw = h.bw, bh = h.bh, x, y, k;
+  if (bw * bh > 0.02 * W * H || bw < 8 || bh < 8) return [];
+  var tpl = [];
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x] && ink[(y + h.y0) * W + x + h.x0]) tpl.push(x, y);
+  var n = tpl.length / 2; if (n < 40) return [];
+  var others = [];
+  dg.items.forEach(function (o, j) { if (j === i) return; o.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) { others.push([t[0] * W, t[1] * H]); }); }); });
+  var sub = []; for (k = 0; k < tpl.length; k += 6) sub.push(tpl[k], tpl[k + 1]);
+  var nsub = sub.length / 2, cands = [], step = 3;
+  for (var oy = 0; oy + bh <= H; oy += step) for (var ox = 0; ox + bw <= W; ox += step) {
+    if (Math.abs(ox - h.x0) < bw * 0.6 && Math.abs(oy - h.y0) < bh * 0.6) continue;
+    var m = 0; for (k = 0; k < sub.length; k += 2) if (ink[(oy + sub[k + 1]) * W + ox + sub[k]]) m++;
+    if (m >= nsub * 0.65) cands.push([ox, oy, m / nsub]);
+  }
+  cands.sort(function (a, b) { return b[2] - a[2]; });
+  var found = [];
+  cands.forEach(function (cd) {
+    if (found.some(function (f) { return Math.abs(f.dx + h.x0 - cd[0]) < bw * 0.6 && Math.abs(f.dy + h.y0 - cd[1]) < bh * 0.6; })) return;
+    var best = null;
+    for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+      var ox = cd[0] + dx, oy = cd[1] + dy; if (ox < 0 || oy < 0 || ox + bw > W || oy + bh > H) continue;
+      var m = 0; for (k = 0; k < tpl.length; k += 2) if (ink[(oy + tpl[k + 1]) * W + ox + tpl[k]]) m++;
+      if (!best || m > best.m) best = { ox: ox, oy: oy, m: m };
+    }
+    if (!best || best.m < n * 0.8) return;
+    var tot = 0; for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x] && ink[(y + best.oy) * W + x + best.ox]) tot++;
+    if (best.m < tot * 0.6) return;
+    var cx = best.ox + bw / 2, cy = best.oy + bh / 2;
+    if (others.some(function (t) { return Math.abs(t[0] - cx) < bw / 2 + 6 && Math.abs(t[1] - cy) < bh / 2 + 6; })) return;
+    found.push({ dx: best.ox - h.x0, dy: best.oy - h.y0, score: best.m / n });
+  });
+  found.sort(function (a, b) { return b.score - a.score; });
+  return found.slice(0, qty - 1);
 }
 function shapeAtClient(cx, cy) {
   if (!svg || !svg.createSVGPoint) return -1;
@@ -1014,14 +1075,16 @@ function precomputeShapes(dg) {
   })();
 }
 function showPart(kind, i) {
-  if (partEls[kind]) { partEls[kind].parentNode && partEls[kind].parentNode.removeChild(partEls[kind]); partEls[kind] = null; }
+  (partEls[kind] || []).forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); }); partEls[kind] = [];
   if (i < 0 || !cur || !svg || !hsEls[i]) return null;
   var sh = partShape(cur, i);
   hsEls[i].classList.toggle('tipring', sh === false);
   if (!sh) return sh;
-  var im = s('image', { 'class': 'part ' + kind, x: sh.x, y: sh.y, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.url });
-  svg.insertBefore(im, veil.nextSibling);
-  partEls[kind] = im;
+  [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) {   /* the part and its other copies */
+    var im = s('image', { 'class': 'part ' + kind, x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.url });
+    svg.insertBefore(im, veil.nextSibling);
+    partEls[kind].push(im);
+  });
   return sh;
 }
 /* the veil: everything but item i dimmed; the part's own shape, its balloon and the leader stay bright */
@@ -1039,7 +1102,7 @@ function dimTo(i) {
       maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: t[0] * VW, y2: t[1] * VH, stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
-  if (sh) maskG.appendChild(s('image', { x: sh.x, y: sh.y, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl }));
+  if (sh) [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) { maskG.appendChild(s('image', { x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl })); });
   veil.classList.toggle('show', it.spots.length > 0);
 }
 function refreshParts() {
@@ -1081,6 +1144,7 @@ function placeBalloons(dg) {
     it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), el = bals[si];
       if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
+      var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); }
       (sp.tips || []).forEach(function (t) { var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); } });
       if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
     });
