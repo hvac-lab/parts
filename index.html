@@ -676,6 +676,7 @@ function buildOverlay(dg) {
     it.spots.forEach(function (sp, si) {
       var b = balloonOf(sp, VW, VH), x = b.x, y = b.y, rx = b.rx, ry = b.ry;
       (sp.tips || []).forEach(function (t, k) {
+        if (t[2] === 0) return;   /* a tip [x, y, 0] marks another copy of the part by hand, with no printed leader to draw (003B shield 19) */
         var e0 = edgeOf(x, y, rx, ry, t[0] * VW, t[1] * VH);   /* the line starts at the ring's edge, nothing inside the balloon (Russ 2026-12-04) */
         var te = arrowEnd(sp, k, VW, VH);
         g.appendChild(s('line', { 'class': 'lead', x1: e0[0], y1: e0[1], x2: te[0], y2: te[1] }));
@@ -753,6 +754,7 @@ function diagramInk(dg) {
   dg.items.forEach(function (it) { it.spots.forEach(function (sp) {
     var b = balloonOf(sp, W, H);
     (sp.tips || []).forEach(function (t, k) {
+      if (t[2] === 0) return;   /* no printed leader to this copy */
       var tx = t[0] * W, ty = t[1] * H, tEnd = eraseLeader(ink, raw, W, H, b.x, b.y, tx, ty, Math.max(b.rx, b.ry) + 4);
       var len = Math.hypot(tx - b.x, ty - b.y);
       if (tEnd != null && len > 1) { sp.ends = sp.ends || []; sp.ends[k] = [(b.x + (tx - b.x) / len * tEnd) / W, (b.y + (ty - b.y) / len * tEnd) / H]; }   /* where the printed arrow ends */
@@ -1015,9 +1017,12 @@ function shapeAt(vx, vy) {
   var best = -1, bestA = Infinity, x = Math.round(vx), y = Math.round(vy);
   for (var k in sc) {
     var sh = sc[k]; if (!sh || !sh.hit) continue;
-    var h = sh.hit, offs = [{ dx: 0, dy: 0 }].concat(sh.copies || []);
+    var h = sh.hit, offs = [{ dx: 0, dy: 0 }].concat(sh.copies || []), cx0 = h.x0 + h.bw / 2, cy0 = h.y0 + h.bh / 2;
     for (var o = 0; o < offs.length; o++) {
-      var lx = x - h.x0 - offs[o].dx, ly = y - h.y0 - offs[o].dy;
+      var off = offs[o], qx = vx - (cx0 + off.dx), qy = vy - (cy0 + off.dy);
+      if (off.rot) { var a = -off.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), tx = qx * ca - qy * sa, ty = qx * sa + qy * ca; qx = tx; qy = ty; }   /* a turned copy: turn the point back */
+      if (off.mir) qx = -qx;
+      var lx = Math.round(qx + h.bw / 2), ly = Math.round(qy + h.bh / 2);
       if (lx < 0 || ly < 0 || lx >= h.bw || ly >= h.bh || !h.sil[ly * h.bw + lx]) continue;
       if (h.bw * h.bh < bestA) { bestA = h.bw * h.bh; best = +k; }
     }
@@ -1035,13 +1040,13 @@ function findCopies(c, dg, i, sh) {
   it.spots.forEach(function (sp) { tips += (sp.tips || []).length; });
   if (qty < 2 || qty > 12 || tips >= qty) return [];
   var W = c.W, H = c.H, ink = c.ink, h = sh.hit, bw = h.bw, bh = h.bh, x, y, k;
-  if (bw * bh > 0.02 * W * H || bw < 8 || bh < 8) return [];
+  if (bw * bh > 0.05 * W * H || bw < 8 || bh < 8) return [];
   var tpl = [];
   for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (h.sil[y * bw + x] && ink[(y + h.y0) * W + x + h.x0]) tpl.push(x, y);
   var n = tpl.length / 2; if (n < 40) return [];
   var others = [];
   dg.items.forEach(function (o, j) { if (j === i) return; o.spots.forEach(function (sp) { (sp.tips || []).forEach(function (t) { others.push([t[0] * W, t[1] * H]); }); }); });
-  var sub = []; for (k = 0; k < tpl.length; k += 6) sub.push(tpl[k], tpl[k + 1]);
+  var skip = Math.max(3, Math.ceil(n / 300)), sub = []; for (k = 0; k < tpl.length; k += 2 * skip) sub.push(tpl[k], tpl[k + 1]);
   var nsub = sub.length / 2, cands = [], step = 3;
   for (var oy = 0; oy + bh <= H; oy += step) for (var ox = 0; ox + bw <= W; ox += step) {
     if (Math.abs(ox - h.x0) < bw * 0.6 && Math.abs(oy - h.y0) < bh * 0.6) continue;
@@ -1067,6 +1072,18 @@ function findCopies(c, dg, i, sh) {
   });
   found.sort(function (a, b) { return b.score - a.score; });
   return found.slice(0, qty - 1);
+  /* A search for copies drawn turned or mirrored (every 15 degrees, coarse 1/4-size pass, refined) was tried on
+     2026-12-04 and dropped: the second shield 19 on 003B is drawn from another angle (best rigid match 52 %), it cost
+     1-2 s per diagram and found one doubtful bolt. A second copy drawn differently is marked by hand in data.json
+     instead: a tip [x, y, 0] (no printed leader). The copy drawing below still understands rot / mir. */
+}
+/* the SVG transform that puts a copy's image where the copy is: turned about the copy's centre, mirrored first */
+function copyTransform(sh, cp) {
+  if (!cp.rot && !cp.mir) return null;
+  var ccx = sh.x + cp.dx + sh.w / 2, ccy = sh.y + cp.dy + sh.h / 2, t = '';
+  if (cp.rot) t += 'rotate(' + cp.rot + ' ' + ccx + ' ' + ccy + ') ';
+  if (cp.mir) t += 'translate(' + (2 * ccx) + ' 0) scale(-1 1)';
+  return t.trim();
 }
 function shapeAtClient(cx, cy) {
   if (!svg || !svg.createSVGPoint) return -1;
@@ -1091,6 +1108,7 @@ function showPart(kind, i) {
   if (!sh) return sh;
   [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) {   /* the part and its other copies */
     var im = s('image', { 'class': 'part ' + kind, x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.url });
+    var tr = copyTransform(sh, cp); if (tr) im.setAttribute('transform', tr);
     svg.insertBefore(im, veil.nextSibling);
     partEls[kind].push(im);
   });
@@ -1107,12 +1125,17 @@ function dimTo(i) {
       : { cx: b.x, cy: b.y, rx: b.rx + 13, ry: b.ry + 13, fill: '#000' }));
     (sp.tips || []).forEach(function (t, k) {
       if (!sh) maskG.appendChild(s('circle', { cx: t[0] * VW, cy: t[1] * VH, r: 92, fill: 'url(#soft)' }));
+      if (t[2] === 0) return;   /* no printed leader to this copy */
       var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH);
       var te = arrowEnd(sp, k, VW, VH);
       maskG.appendChild(s('line', { x1: e0[0], y1: e0[1], x2: te[0], y2: te[1], stroke: '#000', 'stroke-width': 14, 'stroke-linecap': 'round' }));
     });
   });
-  if (sh) [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) { maskG.appendChild(s('image', { x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl })); });
+  if (sh) [{ dx: 0, dy: 0 }].concat(sh.copies || []).forEach(function (cp) {
+    var mi = s('image', { x: sh.x + cp.dx, y: sh.y + cp.dy, width: sh.w, height: sh.h, preserveAspectRatio: 'none', href: sh.murl });
+    var tr = copyTransform(sh, cp); if (tr) mi.setAttribute('transform', tr);
+    maskG.appendChild(mi);
+  });
   veil.classList.toggle('show', it.spots.length > 0);
 }
 function refreshParts() {
@@ -1155,7 +1178,7 @@ function placeBalloons(dg) {
       var b = balloonOf(sp, VW, VH), el = bals[si];
       if (el && !sp.rect) { el.setAttribute('cx', b.x); el.setAttribute('cy', b.y); el.setAttribute('rx', b.rx); el.setAttribute('ry', b.ry); }
       var tx = g.querySelector('.num[data-si="' + si + '"]'); if (tx) { tx.setAttribute('x', b.x); tx.setAttribute('y', b.y); tx.setAttribute('font-size', (b.ry * 1.15).toFixed(1)); }
-      (sp.tips || []).forEach(function (t, k) { var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), te = arrowEnd(sp, k, VW, VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); ln.setAttribute('x2', te[0]); ln.setAttribute('y2', te[1]); } });
+      (sp.tips || []).forEach(function (t, k) { if (t[2] === 0) return; var e0 = edgeOf(b.x, b.y, b.rx, b.ry, t[0] * VW, t[1] * VH), te = arrowEnd(sp, k, VW, VH), ln = leads[li++]; if (ln) { ln.setAttribute('x1', e0[0]); ln.setAttribute('y1', e0[1]); ln.setAttribute('x2', te[0]); ln.setAttribute('y2', te[1]); } });
       if (pluses[si]) pluses[si].setAttribute('transform', 'translate(' + (b.x + b.rx * 0.74) + ' ' + (b.y - b.ry * 0.74) + ')');
     });
   });
@@ -1495,7 +1518,7 @@ function loadCatalog() {
   if (catalogLoading) return;
   catalogLoading = true;
   main.innerHTML = '<div class="loading">Loading the parts catalog…</div>';
-  fetch('data.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (data) {
+  fetch('data.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (data) {   /* no-cache = ask the server whether it changed (a 304 when not), so a data change shows at once */
     D = data;
     D.diagrams.forEach(function (d) { byId[d.id] = d; bySlug[slug(d.id)] = d; (d.covers || []).forEach(function (c) { coverMap[c] = d.id; }); });
     D.diagrams.forEach(function (d) { d.items.forEach(function (it) { it.parts.forEach(function (p) {
